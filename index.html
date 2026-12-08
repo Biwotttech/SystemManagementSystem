@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10243c"><title>Iten Boys High School | Student Management System</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="loginScreen" class="login-screen">
+  <div class="login-card">
+    <div class="crest">IB</div><p class="eyebrow">ITEN BOYS HIGH SCHOOL</p><h1>Student Management System</h1>
+    <p class="muted">Secure school administration portal</p>
+    <form id="loginForm"><label>Username<input id="loginUser" autocomplete="username" value="admin" required></label><label>Password<input id="loginPass" type="password" autocomplete="current-password" placeholder="Enter password" required></label><button class="primary full">Sign in</button></form>
+    <p class="hint">First visit? Use <b>admin</b> / <b>Admin@2026</b> for this local demonstration. Change the demo password before real use.</p>
+    <p id="loginError" class="error"></p>
+  </div>
+</div>
+<div id="app" class="app hidden">
+  <aside class="sidebar"><div class="brand"><div class="crest small">IB</div><div><b>ITEN BOYS</b><small>HIGH SCHOOL</small></div></div>
+    <div class="nav-label">WORKSPACE</div><nav id="navigation">
+      <button class="nav active" data-page="dashboard">▦ <span>Dashboard</span></button>
+      <div class="nav-label">SCHOOL RECORDS</div>
+      <button class="nav" data-page="students">♙ <span>Students</span></button><button class="nav" data-page="parents">♧ <span>Parents / Guardians</span></button><button class="nav" data-page="teachers">♜ <span>Teachers</span></button>
+      <div class="nav-label">ACADEMICS</div><button class="nav" data-page="exams">▤ <span>Examinations</span></button><button class="nav" data-page="results">▧ <span>Enter examination marks</span></button><button class="nav" data-page="attendance">✓ <span>Attendance</span></button>
+      <div class="nav-label">FINANCE</div><button class="nav" data-page="fees">KSh <span>Fee Payments</span></button><button class="nav" data-page="fee-structure">▧ <span>Fee Structure</span></button>
+      <div class="nav-label">ADMINISTRATION</div><button class="nav" data-page="reports">▥ <span>Reports</span></button><button class="nav" data-page="users">⚙ <span>User Accounts</span></button><button class="nav" data-page="settings">⌘ <span>Settings & Backup</span></button>
+    </nav><div class="side-foot">BiwottTech · 2026<br><span>School administration</span></div>
+  </aside>
+  <main class="main"><header class="topbar"><div><div class="eyebrow" id="crumb">OVERVIEW</div><h2 id="pageTitle">Dashboard</h2></div><div class="user-area"><span class="live-dot"></span><span id="userLabel">Administrator</span><button id="logoutBtn" class="outline small-btn">Sign out</button></div></header>
+    <section id="pageContent" class="content"></section><footer>© 2026 Iten Boys High School · Student Management System <span>Developed by Kelvin Biwott Mutai</span></footer>
+  </main>
+</div>
+<div id="modal" class="modal hidden"><div class="modal-card"><div class="modal-head"><div><p class="eyebrow" id="modalEyebrow">RECORD</p><h3 id="modalTitle">Add record</h3></div><button class="icon-btn" id="modalClose">✕</button></div><form id="recordForm"><div id="formFields" class="form-grid"></div><div class="modal-actions"><button type="button" class="outline" id="cancelModal">Cancel</button><button class="primary" type="submit">Save record</button></div></form></div></div>
+<div id="toast" class="toast"></div>
+<script src="app.js"></script>
+</body></html>
