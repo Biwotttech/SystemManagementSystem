@@ -31,7 +31,24 @@ async function loadSchoolData(){const pages=['classes','students','parents','tea
  const {data:ts,error:te}=await sb.from('teacher_subjects').select('tsc_no,subject_code');if(te)throw te;for(const t of db.teachers){t.subjects=(ts||[]).filter(x=>x.tsc_no===t.tscNo).map(x=>subjects.find(s=>s[0]===x.subject_code)?.[1]||x.subject_code);}
  db.next={};}
 async function refreshPage(){await loadSchoolData();showPage(currentPage);}
-function applyPermissions(){const role=currentUser.role;$$('.nav').forEach(b=>{const p=b.dataset.page;let ok=role==='Administrator'||(role==='Teacher'&&['dashboard','students','exams','results','attendance','reports'].includes(p))||(role==='Finance'&&['dashboard','students','fees','reports'].includes(p));b.classList.toggle('hidden',!ok)});}
+function applyPermissions(){
+    const role = String(currentUser.role || '').toLowerCase();
+
+    const isAdmin = ['administrator', 'admin', 'super_admin'].includes(role);
+
+    $$('.nav').forEach(b => {
+        const p = b.dataset.page;
+
+        const allowed =
+            isAdmin ||
+            (role === 'teacher' &&
+                ['dashboard','students','exams','results','attendance','reports'].includes(p)) ||
+            (role === 'finance' &&
+                ['dashboard','students','fees','reports'].includes(p));
+
+        b.classList.toggle('hidden', !allowed);
+    });
+}{const role=currentUser.role;$$('.nav').forEach(b=>{const p=b.dataset.page;let ok=role==='Administrator'||(role==='Teacher'&&['dashboard','students','exams','results','attendance','reports'].includes(p))||(role==='Finance'&&['dashboard','students','fees','reports'].includes(p));b.classList.toggle('hidden',!ok)});}
 const titles={dashboard:'Dashboard',classes:'Class Management',students:'Student records',parents:'Parents & guardians',teachers:'Teacher records',exams:'Examinations & results',results:'Enter examination marks',attendance:'Attendance register',fees:'Fee payments', 'fee-structure':'Fee structure',reports:'Reports & statements',users:'User accounts',settings:'Settings & backup'};function showPage(page){if(!titles[page])return;currentPage=page;$$('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$('#pageTitle').textContent=titles[page];$('#crumb').textContent=page==='dashboard'?'OVERVIEW':page.replace('-',' ').toUpperCase();const c=$('#pageContent');if(page==='dashboard')c.innerHTML=dashboard();else if(page==='reports')c.innerHTML=reportsPage();else if(page==='settings')c.innerHTML=settingsPage();else c.innerHTML=modulePage(page);bindPage()}
 function dashboard(){const today=new Date().toISOString().slice(0,10),present=db.attendance.filter(x=>x.attDate===today&&x.status==='Present').length,paid=db.fees.reduce((s,x)=>s+Number(x.amountPaid||0),0);return `<div class="welcome"><div><p class="eyebrow">SCHOOL ADMINISTRATION PORTAL</p><h3>Welcome, ${esc(currentUser.username)}</h3><p>Manage student records, academic performance, attendance and school finances.</p></div><div class="crest">IB</div></div><div class="stats">${stat('Total students',db.students.length,'♙','Registered learners')}${stat('Teachers',db.teachers.length,'♜','Teaching staff')}${stat('Parents / guardians',db.parents.length,'♧','Linked contacts')}${stat('Fees collected','KSh '+paid.toLocaleString('en-KE'),'KSh','All recorded payments')}</div><div class="section-head"><h3>Quick access</h3></div><div class="quick-grid">${quick('♙','Register student','Add a new student','students')}${quick('▦','Manage classes','Create forms and streams','classes')}${quick('♧','Add parent','Create guardian record','parents')}${quick('▤','Create examination','Set up an exam','exams')}${quick('✓','Take attendance','Open class register','attendance')}${quick('KSh','Record payment','Enter fee payment','fees')}${quick('▥','View reports','Generate school reports','reports')}${quick('♜','Add teacher','Register teaching staff','teachers')}${quick('⚙','Manage accounts','Manage system users','users')}</div><div class="panel" style="margin-top:20px"><div class="section-head"><h3>Recently registered students</h3><button class="outline small-btn" data-go="students">View students</button></div>${simpleTable('students',['admNo','firstName','surname','form','class'],5)}</div>`}
 function stat(a,b,c,d){return `<div class="stat"><div class="stat-top"><span>${a}</span><span class="stat-icon">${c}</span></div><strong>${b}</strong><small>${d}</small></div>`}
