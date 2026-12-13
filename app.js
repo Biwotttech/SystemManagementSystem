@@ -401,107 +401,35 @@ function init() {
 }
 
 
+
 /* =========================================================
    STAFF INVITATION AND PASSWORD SETUP
+   EMAIL OTP VERIFICATION
    ========================================================= */
 
-function getInvitationParams() {
-  const query = new URLSearchParams(window.location.search);
-  const hash = new URLSearchParams(
-    window.location.hash.replace(/^#/, '')
-  );
+function checkInvitationLink() {
+  const params = new URLSearchParams(window.location.search);
 
-  return {
-    type: query.get('type') || hash.get('type'),
-    code: query.get('code'),
-    tokenHash: query.get('token_hash') || hash.get('token_hash'),
-    error: query.get('error_description') ||
-           hash.get('error_description') ||
-           query.get('error'),
-    errorCode: query.get('error_code') ||
-               hash.get('error_code')
-  };
-}
+  // Only show account activation when the invitation link is opened.
+  if (params.get('invite') !== '1') return;
 
-async function checkInvitationLink() {
   const setupScreen = $('#passwordSetupScreen');
   const loginScreen = $('#loginScreen');
   const appScreen = $('#app');
-
-  const params = getInvitationParams();
-
-  const isInvitation =
-    params.type === 'invite' ||
-    Boolean(params.code) ||
-    Boolean(params.tokenHash) ||
-    Boolean(params.errorCode);
-
-  if (!isInvitation) return;
-
-  loginScreen?.classList.add('hidden');
-  appScreen?.classList.add('hidden');
 
   if (!setupScreen) {
     console.error('Password setup screen is missing from index.html.');
     return;
   }
 
+  loginScreen?.classList.add('hidden');
+  appScreen?.classList.add('hidden');
   setupScreen.classList.remove('hidden');
 
-  const errorBox = $('#passwordSetupError');
-  const successBox = $('#passwordSetupSuccess');
+  $('#passwordSetupError').textContent = '';
+  $('#passwordSetupSuccess').textContent = '';
 
-  if (errorBox) errorBox.textContent = '';
-  if (successBox) successBox.textContent = '';
-
-  try {
-    if (params.error || params.errorCode) {
-      throw new Error(
-        params.error ||
-        'The invitation link is invalid or has expired. Ask your Administrator for a new invitation.'
-      );
-    }
-
-    // Handle a token-hash invitation callback.
-    if (params.tokenHash) {
-      const { error } = await sb.auth.verifyOtp({
-        token_hash: params.tokenHash,
-        type: 'invite'
-      });
-
-      if (error) throw error;
-    }
-
-    // Handle a PKCE invitation callback.
-    else if (params.code) {
-      const { error } = await sb.auth.exchangeCodeForSession(
-        params.code
-      );
-
-      if (error) throw error;
-    }
-
-    // Check that Supabase has established an authenticated session.
-    const { data, error } = await sb.auth.getSession();
-
-    if (error) throw error;
-
-    if (!data.session) {
-      throw new Error(
-        'Your invitation could not be verified. Please ask your Administrator to send a new invitation.'
-      );
-    }
-
-    $('#newPassword')?.focus();
-
-  } catch (error) {
-    console.error('Invitation verification error:', error);
-
-    if (errorBox) {
-      errorBox.textContent =
-        error.message || 'Unable to verify your invitation.';
-    }
-  }
+  $('#inviteEmail')?.focus();
 }
 
 async function setInvitedUserPassword(event) {
@@ -511,63 +439,77 @@ async function setInvitedUserPassword(event) {
   const successBox = $('#passwordSetupSuccess');
   const button = $('#passwordSetupForm button[type="submit"]');
 
-  if (errorBox) errorBox.textContent = '';
-  if (successBox) successBox.textContent = '';
+  errorBox.textContent = '';
+  successBox.textContent = '';
 
+  const email = $('#inviteEmail')?.value.trim().toLowerCase() || '';
+  const token = $('#inviteToken')?.value.trim().replace(/\s/g, '') || '';
   const password = $('#newPassword')?.value || '';
   const confirmPassword = $('#confirmPassword')?.value || '';
 
+  if (!email || !token) {
+    errorBox.textContent =
+      'Please enter your invited email address and verification code.';
+    return;
+  }
+
   if (password.length < 8) {
-    if (errorBox) {
-      errorBox.textContent =
-        'Your password must contain at least 8 characters.';
-    }
+    errorBox.textContent =
+      'Your password must contain at least 8 characters.';
     return;
   }
 
   if (password !== confirmPassword) {
-    if (errorBox) {
-      errorBox.textContent = 'The passwords do not match.';
-    }
+    errorBox.textContent = 'The passwords do not match.';
     return;
   }
 
-  if (button) button.disabled = true;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Verifying invitation...';
+  }
 
   try {
-    const { data: sessionData, error: sessionError } =
-      await sb.auth.getSession();
-
-    if (sessionError) throw sessionError;
-
-    if (!sessionData.session) {
-      throw new Error(
-        'Your invitation session has expired. Please request a new invitation.'
-      );
-    }
-
-    const { error } = await sb.auth.updateUser({
-      password: password
+    // Verify the invitation code sent by Supabase.
+    const { data, error } = await sb.auth.verifyOtp({
+      email: email,
+      token: token,
+      type: 'invite'
     });
 
     if (error) throw error;
 
-    if (successBox) {
-      successBox.textContent =
-        'Your password has been created successfully. You can now sign in.';
+    if (!data.session) {
+      throw new Error(
+        'Email verification did not create a session. Please request a new invitation.'
+      );
     }
 
-    $('#passwordSetupForm')?.reset();
+    // Create the staff member's password.
+    const { error: passwordError } = await sb.auth.updateUser({
+      password: password
+    });
 
-    // Clear invitation information from the address bar.
+    if (passwordError) throw passwordError;
+
+    successBox.textContent =
+      'Your email has been verified and your password created successfully. You can now sign in.';
+
+    $('#passwordSetupForm').reset();
+
+    // Sign out after successful password creation.
+    const { error: signOutError } = await sb.auth.signOut();
+
+    if (signOutError) {
+      console.warn('Sign-out warning:', signOutError.message);
+    }
+
+    // Remove invitation information from the browser address.
     window.history.replaceState(
       {},
       document.title,
       window.location.pathname
     );
-
-    // Sign out so the new staff member can sign in normally.
-    await sb.auth.signOut();
 
     setTimeout(() => {
       $('#passwordSetupScreen')?.classList.add('hidden');
@@ -579,18 +521,20 @@ async function setInvitedUserPassword(event) {
         loginError.textContent =
           'Password created successfully. Please sign in.';
       }
-    }, 2000);
+    }, 2500);
 
   } catch (error) {
-    console.error('Password setup error:', error);
+    console.error('Invitation activation error:', error);
 
-    if (errorBox) {
-      errorBox.textContent =
-        error.message || 'Unable to create your password.';
-    }
+    errorBox.textContent =
+      error.message ||
+      'Unable to verify the invitation. Check your code and try again.';
 
   } finally {
-    if (button) button.disabled = false;
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'Verify and Create Password';
+    }
   }
 }
 
