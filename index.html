@@ -211,6 +211,36 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
 <script src="app.js"></script>
+  <script>
+(function () {
+    const params = new URLSearchParams(window.location.search);
+
+    if (params.get('invite') !== '1') return;
+
+    function showInvitationForm() {
+        const loginScreen = document.getElementById('loginScreen');
+        const app = document.getElementById('app');
+        const setupScreen = document.getElementById('passwordSetupScreen');
+
+        if (!setupScreen) {
+            console.error('Password activation form was not found.');
+            return;
+        }
+
+        if (loginScreen) loginScreen.classList.add('hidden');
+        if (app) app.classList.add('hidden');
+
+        setupScreen.classList.remove('hidden');
+        setupScreen.removeAttribute('hidden');
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', showInvitationForm);
+    } else {
+        showInvitationForm();
+    }
+})();
+</script>
 
 </body>
 </html>
