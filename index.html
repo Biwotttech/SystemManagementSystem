@@ -42,45 +42,73 @@
 </div>
 
 <!-- NEW STAFF PASSWORD SETUP SCREEN -->
+
 <div id="passwordSetupScreen" class="login-screen hidden">
   <div class="login-card">
     <div class="crest">IB</div>
+
     <p class="eyebrow">ITEN BOYS HIGH SCHOOL</p>
-    <h1>Create Your Password</h1>
-    <p class="muted">
-      Set a password for your new school management account.
-    </p>
+
+    <h2>Activate Your Staff Account</h2>
+
+    <p>Enter your invitation details to verify your account and create your password.</p>
 
     <form id="passwordSetupForm">
-      <label>New password
-        <input id="newPassword" type="password"
+
+      <div class="form-group">
+        <label for="inviteEmail">Invited email address</label>
+        <input
+          type="email"
+          id="inviteEmail"
+          placeholder="Enter your invited email"
+          autocomplete="email"
+          required
+        >
+      </div>
+
+      <div class="form-group">
+        <label for="inviteToken">Email verification code</label>
+        <input
+          type="text"
+          id="inviteToken"
+          placeholder="Enter the code from your email"
+          autocomplete="one-time-code"
+          required
+        >
+      </div>
+
+      <div class="form-group">
+        <label for="newPassword">Create password</label>
+        <input
+          type="password"
+          id="newPassword"
+          placeholder="Create a password"
           autocomplete="new-password"
           minlength="8"
-          placeholder="Enter your new password" required>
-      </label>
+          required
+        >
+      </div>
 
-      <label>Confirm new password
-        <input id="confirmPassword" type="password"
+      <div class="form-group">
+        <label for="confirmPassword">Confirm password</label>
+        <input
+          type="password"
+          id="confirmPassword"
+          placeholder="Confirm your password"
           autocomplete="new-password"
           minlength="8"
-          placeholder="Enter your password again" required>
-      </label>
+          required
+        >
+      </div>
 
-      <button class="primary full" type="submit">
-        Create Password
+      <p id="passwordSetupError" class="error"></p>
+      <p id="passwordSetupSuccess" class="success"></p>
+
+      <button type="submit" class="primary">
+        Verify and Create Password
       </button>
+
     </form>
-
-    <p class="hint">
-      Use at least 8 characters. Keep your password private.
-    </p>
-
-    <p id="passwordSetupError" class="error"></p>
-    <p id="passwordSetupSuccess"></p>
-
-    <button type="button" id="backToLogin" class="outline full">
-      Return to Login
-    </button>
   </div>
 </div>
 
