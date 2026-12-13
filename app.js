@@ -357,6 +357,7 @@ function today() {
    APPLICATION INITIALIZATION
    ========================================================= */
 
+
 function init() {
   $('#loginForm')?.addEventListener('submit', login);
   $('#logoutBtn')?.addEventListener('click', logout);
@@ -370,18 +371,196 @@ function init() {
   $('#cancelModal')?.addEventListener('click', closeModal);
   $('#recordForm')?.addEventListener('submit', saveRecord);
 
+  // Staff invitation password setup
+  $('#passwordSetupForm')?.addEventListener(
+    'submit',
+    setInvitedUserPassword
+  );
+
+  $('#backToLogin')?.addEventListener('click', () => {
+    $('#passwordSetupScreen')?.classList.add('hidden');
+    $('#loginScreen')?.classList.remove('hidden');
+  });
+
   const loginUser = $('#loginUser');
+
   if (loginUser) {
     loginUser.type = 'email';
     loginUser.autocomplete = 'username';
   }
 
   const hint = $('.hint');
+
   if (hint) {
     hint.textContent =
       'Sign in using your registered Supabase email address and password.';
   }
+
+  // Check whether this visitor opened a staff invitation link
+  checkInvitationLink();
 }
+
+/* =========================================================
+   STAFF INVITATION AND PASSWORD SETUP
+   ========================================================= */
+
+function getInvitationType() {
+  const queryParams = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(
+    window.location.hash.replace(/^#/, '')
+  );
+
+  return queryParams.get('type') || hashParams.get('type');
+}
+
+async function checkInvitationLink() {
+  const setupScreen = $('#passwordSetupScreen');
+  const loginScreen = $('#loginScreen');
+  const appScreen = $('#app');
+
+  const invitationType = getInvitationType();
+
+  // Ordinary visitors should see the normal login page.
+  if (invitationType !== 'invite') return;
+
+  if (!setupScreen) {
+    console.error('Password setup screen is missing from index.html.');
+    return;
+  }
+
+  loginScreen?.classList.add('hidden');
+  appScreen?.classList.add('hidden');
+  setupScreen.classList.remove('hidden');
+
+  const errorBox = $('#passwordSetupError');
+  const successBox = $('#passwordSetupSuccess');
+
+  if (errorBox) errorBox.textContent = '';
+  if (successBox) successBox.textContent = '';
+
+  try {
+    // Supabase processes the invitation URL and establishes a session.
+    const { data, error } = await sb.auth.getSession();
+
+    if (error) throw error;
+
+    if (!data.session) {
+      throw new Error(
+        'Your invitation link is invalid or has expired. ' +
+        'Please ask your Administrator to send a new invitation.'
+      );
+    }
+
+    const passwordInput = $('#newPassword');
+
+    if (passwordInput) {
+      passwordInput.focus();
+    }
+
+  } catch (error) {
+    console.error('Invitation verification error:', error);
+
+    if (errorBox) {
+      errorBox.textContent =
+        error.message || 'Unable to verify your invitation.';
+    }
+  }
+}
+
+async function setInvitedUserPassword(event) {
+  event.preventDefault();
+
+  const errorBox = $('#passwordSetupError');
+  const successBox = $('#passwordSetupSuccess');
+  const button = $('#passwordSetupForm button[type="submit"]');
+
+  if (errorBox) errorBox.textContent = '';
+  if (successBox) successBox.textContent = '';
+
+  const password = $('#newPassword')?.value || '';
+  const confirmPassword = $('#confirmPassword')?.value || '';
+
+  if (password.length < 8) {
+    if (errorBox) {
+      errorBox.textContent =
+        'Your password must contain at least 8 characters.';
+    }
+    return;
+  }
+
+  if (password !== confirmPassword) {
+    if (errorBox) {
+      errorBox.textContent = 'The passwords do not match.';
+    }
+    return;
+  }
+
+  if (button) button.disabled = true;
+
+  try {
+    const { data: sessionData, error: sessionError } =
+      await sb.auth.getSession();
+
+    if (sessionError) throw sessionError;
+
+    if (!sessionData.session) {
+      throw new Error(
+        'Your invitation session has expired. ' +
+        'Please request a new invitation from your Administrator.'
+      );
+    }
+
+    // Save the invited user's new password.
+    const { error } = await sb.auth.updateUser({
+      password: password
+    });
+
+    if (error) throw error;
+
+    if (successBox) {
+      successBox.textContent =
+        'Your password has been created successfully. ' +
+        'You can now sign in using your email and new password.';
+    }
+
+    $('#passwordSetupForm')?.reset();
+
+    // Sign out after password creation.
+    await sb.auth.signOut();
+
+    // Remove invitation tokens from the browser address.
+    window.history.replaceState(
+      {},
+      document.title,
+      window.location.pathname
+    );
+
+    // Return to the normal login screen.
+    setTimeout(() => {
+      $('#passwordSetupScreen')?.classList.add('hidden');
+      $('#loginScreen')?.classList.remove('hidden');
+
+      const loginError = $('#loginError');
+
+      if (loginError) {
+        loginError.textContent =
+          'Password created successfully. Please sign in.';
+      }
+    }, 2000);
+
+  } catch (error) {
+    console.error('Password setup error:', error);
+
+    if (errorBox) {
+      errorBox.textContent =
+        error.message || 'Unable to create your password.';
+    }
+
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 
 /* =========================================================
    LOGIN AND LOGOUT
