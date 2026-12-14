@@ -432,6 +432,7 @@ function checkInvitationLink() {
   $('#inviteEmail')?.focus();
 }
 
+
 async function setInvitedUserPassword(event) {
   event.preventDefault();
 
@@ -447,15 +448,18 @@ async function setInvitedUserPassword(event) {
   const password = $('#newPassword')?.value || '';
   const confirmPassword = $('#confirmPassword')?.value || '';
 
-  if (!email || !token) {
-    errorBox.textContent =
-      'Please enter your invited email address and verification code.';
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    errorBox.textContent = 'Please enter a valid invited email address.';
+    return;
+  }
+
+  if (!/^\d{6}$/.test(token)) {
+    errorBox.textContent = 'Please enter the six-digit verification code from your invitation email.';
     return;
   }
 
   if (password.length < 8) {
-    errorBox.textContent =
-      'Your password must contain at least 8 characters.';
+    errorBox.textContent = 'Your password must contain at least 8 characters.';
     return;
   }
 
@@ -470,22 +474,37 @@ async function setInvitedUserPassword(event) {
   }
 
   try {
-    // Verify the invitation code sent by Supabase.
-    const { data, error } = await sb.auth.verifyOtp({
-      email: email,
-      token: token,
-      type: 'invite'
-    });
+    // Check whether this email already has a verified session.
+    const { data: sessionData, error: sessionError } =
+      await sb.auth.getSession();
 
-    if (error) throw error;
+    if (sessionError) throw sessionError;
 
-    if (!data.session) {
-      throw new Error(
-        'Email verification did not create a session. Please request a new invitation.'
-      );
+    const existingSession = sessionData?.session;
+    const sessionEmail =
+      existingSession?.user?.email?.trim().toLowerCase();
+
+    // Reuse a verified session for this invited email.
+    if (sessionEmail !== email) {
+      // Verify the six-digit invitation code.
+      const { data, error } = await sb.auth.verifyOtp({
+        email: email,
+        token: token,
+        type: 'invite'
+      });
+
+      if (error) throw error;
+
+      if (!data?.session) {
+        throw new Error(
+          'Verification did not create a session. Please request a new invitation.'
+        );
+      }
     }
 
-    // Create the staff member's password.
+    if (button) button.textContent = 'Creating password...';
+
+    // Set the new password.
     const { error: passwordError } = await sb.auth.updateUser({
       password: password
     });
@@ -497,14 +516,14 @@ async function setInvitedUserPassword(event) {
 
     $('#passwordSetupForm').reset();
 
-    // Sign out after successful password creation.
+    // Sign out so the staff member can sign in normally.
     const { error: signOutError } = await sb.auth.signOut();
 
     if (signOutError) {
       console.warn('Sign-out warning:', signOutError.message);
     }
 
-    // Remove invitation information from the browser address.
+    // Remove invitation query information from the address.
     window.history.replaceState(
       {},
       document.title,
