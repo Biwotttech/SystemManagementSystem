@@ -1,4 +1,3 @@
-
 /* =========================================================
    ITEN BOYS HIGH SCHOOL
    STUDENT MANAGEMENT SYSTEM
@@ -328,13 +327,13 @@ function cellValue(key, value) {
   if (key === 'admNo') {
     const student = db.students.find(s => String(s.admNo) === String(value));
     if (student) {
-      return `${student.admNo} - ${student.firstName} ${student.surname}`;
+      return ${student.admNo} - ${student.firstName} ${student.surname};
     }
   }
 
   if (key === 'examId') {
     const exam = db.exams.find(x => String(x.examId) === String(value));
-    if (exam) return `${exam.year} Term ${exam.term} ${exam.examType}`;
+    if (exam) return ${exam.year} Term ${exam.term} ${exam.examType};
   }
 
   if (key === 'parentId') {
@@ -432,7 +431,6 @@ function checkInvitationLink() {
   $('#inviteEmail')?.focus();
 }
 
-
 async function setInvitedUserPassword(event) {
   event.preventDefault();
 
@@ -448,18 +446,15 @@ async function setInvitedUserPassword(event) {
   const password = $('#newPassword')?.value || '';
   const confirmPassword = $('#confirmPassword')?.value || '';
 
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    errorBox.textContent = 'Please enter a valid invited email address.';
-    return;
-  }
-
-  if (!/^\d{6}$/.test(token)) {
-    errorBox.textContent = 'Please enter the six-digit verification code from your invitation email.';
+  if (!email || !token) {
+    errorBox.textContent =
+      'Please enter your invited email address and verification code.';
     return;
   }
 
   if (password.length < 8) {
-    errorBox.textContent = 'Your password must contain at least 8 characters.';
+    errorBox.textContent =
+      'Your password must contain at least 8 characters.';
     return;
   }
 
@@ -474,37 +469,22 @@ async function setInvitedUserPassword(event) {
   }
 
   try {
-    // Check whether this email already has a verified session.
-    const { data: sessionData, error: sessionError } =
-      await sb.auth.getSession();
+    // Verify the invitation code sent by Supabase.
+    const { data, error } = await sb.auth.verifyOtp({
+      email: email,
+      token: token,
+      type: 'invite'
+    });
 
-    if (sessionError) throw sessionError;
+    if (error) throw error;
 
-    const existingSession = sessionData?.session;
-    const sessionEmail =
-      existingSession?.user?.email?.trim().toLowerCase();
-
-    // Reuse a verified session for this invited email.
-    if (sessionEmail !== email) {
-      // Verify the six-digit invitation code.
-      const { data, error } = await sb.auth.verifyOtp({
-        email: email,
-        token: token,
-        type: 'invite'
-      });
-
-      if (error) throw error;
-
-      if (!data?.session) {
-        throw new Error(
-          'Verification did not create a session. Please request a new invitation.'
-        );
-      }
+    if (!data.session) {
+      throw new Error(
+        'Email verification did not create a session. Please request a new invitation.'
+      );
     }
 
-    if (button) button.textContent = 'Creating password...';
-
-    // Set the new password.
+    // Create the staff member's password.
     const { error: passwordError } = await sb.auth.updateUser({
       password: password
     });
@@ -516,14 +496,14 @@ async function setInvitedUserPassword(event) {
 
     $('#passwordSetupForm').reset();
 
-    // Sign out so the staff member can sign in normally.
+    // Sign out after successful password creation.
     const { error: signOutError } = await sb.auth.signOut();
 
     if (signOutError) {
       console.warn('Sign-out warning:', signOutError.message);
     }
 
-    // Remove invitation query information from the address.
+    // Remove invitation information from the browser address.
     window.history.replaceState(
       {},
       document.title,
@@ -604,7 +584,7 @@ async function login(event) {
     $('#app').classList.remove('hidden');
 
     $('#userLabel').textContent =
-      `${profile.username} · ${profile.role}`;
+      ${profile.username} · ${profile.role};
 
     applyPermissions();
     showPage('dashboard');
@@ -661,7 +641,7 @@ async function loadSchoolData() {
       .select('*');
 
     if (error) {
-      console.warn(`Could not load ${table}:`, error.message);
+      console.warn(Could not load ${table}:, error.message);
       db[page] = [];
       continue;
     }
@@ -922,7 +902,7 @@ function renderTable(page, rows) {
     <table class="data-table">
       <thead>
         <tr>
-          ${fields.map(key => `<th>${esc(labelFor(key))}</th>`).join('')}
+          ${fields.map(key => <th>${esc(labelFor(key))}</th>).join('')}
           <th>Actions</th>
         </tr>
       </thead>
@@ -931,7 +911,7 @@ function renderTable(page, rows) {
         ${rows.map((row, index) => `
           <tr>
             ${fields.map(key =>
-              `<td>${esc(cellValue(key, row[key]))}</td>`
+              <td>${esc(cellValue(key, row[key]))}</td>
             ).join('')}
 
             <td class="table-actions">
@@ -963,13 +943,13 @@ function simpleTable(page, fields, limit = 100) {
     <div class="table-container">
       <table class="data-table">
         <thead>
-          <tr>${fields.map(f => `<th>${esc(labelFor(f))}</th>`).join('')}</tr>
+          <tr>${fields.map(f => <th>${esc(labelFor(f))}</th>).join('')}</tr>
         </thead>
         <tbody>
           ${rows.map(row => `
             <tr>
               ${fields.map(field =>
-                `<td>${esc(cellValue(field, row[field]))}</td>`
+                <td>${esc(cellValue(field, row[field]))}</td>
               ).join('')}
             </tr>
           `).join('')}
@@ -1018,28 +998,28 @@ function getChoices(type) {
   if (type === 'student') {
     return db.students.map(student => ({
       value: student.admNo,
-      label: `${student.admNo} - ${student.firstName} ${student.surname}`
+      label: ${student.admNo} - ${student.firstName} ${student.surname}
     }));
   }
 
   if (type === 'exam') {
     return db.exams.map(exam => ({
       value: exam.examId,
-      label: `${exam.year} - Term ${exam.term} - ${exam.examType}`
+      label: ${exam.year} - Term ${exam.term} - ${exam.examType}
     }));
   }
 
   if (type === 'subject') {
     return subjects.map(subject => ({
       value: subject[0],
-      label: `${subject[0]} - ${subject[1]}`
+      label: ${subject[0]} - ${subject[1]}
     }));
   }
 
   if (type === 'teacher') {
     return db.teachers.map(teacher => ({
       value: teacher.tscNo,
-      label: `${teacher.tscNo} - ${teacher.firstName} ${teacher.surname}`
+      label: ${teacher.tscNo} - ${teacher.firstName} ${teacher.surname}
     }));
   }
 
@@ -1053,7 +1033,7 @@ function getChoices(type) {
   if (type === 'parent') {
     return db.parents.map(parent => ({
       value: parent.parentId,
-      label: `${parent.fullName} (${parent.contact})`
+      label: ${parent.fullName} (${parent.contact})
     }));
   }
 
@@ -1063,7 +1043,7 @@ function getChoices(type) {
 function fieldHTML(field, row = {}) {
   const [key, label, type = 'text', required = false, options = []] = field;
   const value = row[key] ?? '';
-  const id = `field_${key}`;
+  const id = field_${key};
   const requiredAttr = required ? 'required' : '';
   const requiredLabel = required ? ' *' : '';
 
@@ -1164,7 +1144,7 @@ function openModal(page, index = null) {
   const schema = schemas[page];
 
   $('#modalTitle').textContent =
-    `${index === null ? 'Add' : 'Edit'} ${schema.title}`;
+    ${index === null ? 'Add' : 'Edit'} ${schema.title};
 
   $('#modalEyebrow').textContent = schema.title.toUpperCase();
 
@@ -1240,7 +1220,7 @@ async function saveRecord(event) {
     /* CLASS RECORD */
     if (page === 'classes') {
       data.className =
-        `Form ${data.form}${data.stream ? ' ' + data.stream : ''}`;
+        Form ${data.form}${data.stream ? ' ' + data.stream : ''};
 
       if (!data.academicYear) {
         throw new Error('Please enter the academic year.');
@@ -1658,7 +1638,7 @@ function exportCSV(page) {
       ? ''
       : String(value);
 
-    return `"${text.replace(/"/g, '""')}"`;
+    return "${text.replace(/"/g, '""')}";
   };
 
   const csv = [
@@ -1668,7 +1648,7 @@ function exportCSV(page) {
     )
   ].join('\n');
 
-  download(csv, `${page}-export.csv`, 'text/csv;charset=utf-8;');
+  download(csv, ${page}-export.csv, 'text/csv;charset=utf-8;');
 }
 
 function download(content, name, type = 'text/plain') {
