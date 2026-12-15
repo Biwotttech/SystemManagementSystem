@@ -85,8 +85,6 @@ const titles = {
 
 /* =========================================================
    FORM DEFINITIONS
-   Field format:
-   [databaseProperty, label, inputType, required, options]
    ========================================================= */
 
 const schemas = {
@@ -279,7 +277,8 @@ function toRow(obj) {
 }
 
 function isAdmin() {
-  return String(currentUser?.role || '').toLowerCase() === 'administrator';
+  const role = String(currentUser?.role || '').toLowerCase();
+  return ['administrator', 'admin', 'super administrator', 'super admin'].includes(role);
 }
 
 function loadDB() {
@@ -327,13 +326,13 @@ function cellValue(key, value) {
   if (key === 'admNo') {
     const student = db.students.find(s => String(s.admNo) === String(value));
     if (student) {
-      return ${student.admNo} - ${student.firstName} ${student.surname};
+      return `${student.admNo} - ${student.firstName} ${student.surname}`;
     }
   }
 
   if (key === 'examId') {
     const exam = db.exams.find(x => String(x.examId) === String(value));
-    if (exam) return ${exam.year} Term ${exam.term} ${exam.examType};
+    if (exam) return `${exam.year} Term ${exam.term} ${exam.examType}`;
   }
 
   if (key === 'parentId') {
@@ -350,12 +349,10 @@ function today() {
   const d = new Date();
   const offset = d.getTimezoneOffset() * 60000;
   return new Date(d.getTime() - offset).toISOString().slice(0, 10);
-}
-
+} 
 /* =========================================================
    APPLICATION INITIALIZATION
    ========================================================= */
-
 
 function init() {
   $('#loginForm')?.addEventListener('submit', login);
@@ -370,7 +367,6 @@ function init() {
   $('#cancelModal')?.addEventListener('click', closeModal);
   $('#recordForm')?.addEventListener('submit', saveRecord);
 
-  // Staff invitation password setup
   $('#passwordSetupForm')?.addEventListener(
     'submit',
     setInvitedUserPassword
@@ -395,21 +391,16 @@ function init() {
       'Sign in using your registered Supabase email address and password.';
   }
 
-  // Check whether this visitor opened a staff invitation link
   checkInvitationLink();
 }
 
-
-
 /* =========================================================
    STAFF INVITATION AND PASSWORD SETUP
-   EMAIL OTP VERIFICATION
    ========================================================= */
 
 function checkInvitationLink() {
   const params = new URLSearchParams(window.location.search);
 
-  // Only show account activation when the invitation link is opened.
   if (params.get('invite') !== '1') return;
 
   const setupScreen = $('#passwordSetupScreen');
@@ -469,10 +460,9 @@ async function setInvitedUserPassword(event) {
   }
 
   try {
-    // Verify the invitation code sent by Supabase.
     const { data, error } = await sb.auth.verifyOtp({
-      email: email,
-      token: token,
+      email,
+      token,
       type: 'invite'
     });
 
@@ -484,9 +474,8 @@ async function setInvitedUserPassword(event) {
       );
     }
 
-    // Create the staff member's password.
     const { error: passwordError } = await sb.auth.updateUser({
-      password: password
+      password
     });
 
     if (passwordError) throw passwordError;
@@ -496,14 +485,12 @@ async function setInvitedUserPassword(event) {
 
     $('#passwordSetupForm').reset();
 
-    // Sign out after successful password creation.
     const { error: signOutError } = await sb.auth.signOut();
 
     if (signOutError) {
       console.warn('Sign-out warning:', signOutError.message);
     }
 
-    // Remove invitation information from the browser address.
     window.history.replaceState(
       {},
       document.title,
@@ -584,7 +571,7 @@ async function login(event) {
     $('#app').classList.remove('hidden');
 
     $('#userLabel').textContent =
-      ${profile.username} · ${profile.role};
+      `${profile.username} · ${profile.role}`;
 
     applyPermissions();
     showPage('dashboard');
@@ -641,7 +628,7 @@ async function loadSchoolData() {
       .select('*');
 
     if (error) {
-      console.warn(Could not load ${table}:, error.message);
+      console.warn(`Could not load ${table}:`, error.message);
       db[page] = [];
       continue;
     }
@@ -654,7 +641,10 @@ async function loadSchoolData() {
     .select('tsc_no,subject_code');
 
   if (subjectError) {
-    console.warn('Teacher subjects could not be loaded:', subjectError.message);
+    console.warn(
+      'Teacher subjects could not be loaded:',
+      subjectError.message
+    );
   }
 
   for (const teacher of db.teachers) {
@@ -670,14 +660,16 @@ async function loadSchoolData() {
 async function refreshPage() {
   await loadSchoolData();
   showPage(currentPage);
-}
-
+} 
 /* =========================================================
    ROLE PERMISSIONS
    ========================================================= */
 
 const rolePages = {
-  'administrator': Object.keys(titles),
+  administrator: Object.keys(titles),
+  admin: Object.keys(titles),
+  'super administrator': Object.keys(titles),
+  'super admin': Object.keys(titles),
 
   'head teacher': [
     'dashboard', 'classes', 'students', 'parents',
@@ -691,30 +683,28 @@ const rolePages = {
     'fees', 'fee-structure', 'reports'
   ],
 
-  'teacher': [
+  teacher: [
     'dashboard', 'students', 'exams',
     'results', 'attendance', 'reports'
   ],
 
-  'finance': [
+  finance: [
     'dashboard', 'students', 'fees', 'fee-structure', 'reports'
   ],
 
-  'registrar': [
+  registrar: [
     'dashboard', 'students', 'parents', 'classes', 'reports'
   ],
 
-  'librarian': ['dashboard', 'students'],
-
+  librarian: ['dashboard', 'students'],
   'boarding master': ['dashboard', 'students', 'attendance'],
 
-  'secretary': [
+  secretary: [
     'dashboard', 'students', 'parents', 'teachers', 'reports'
   ],
 
   'guidance & counselling': ['dashboard', 'students'],
-
-  'storekeeper': ['dashboard']
+  storekeeper: ['dashboard']
 };
 
 function canAccessPage(page) {
@@ -899,30 +889,29 @@ function renderTable(page, rows) {
   const fields = schema.fields.map(field => field[0]);
 
   return `
-    <table class="data-table">
+    <table>
       <thead>
         <tr>
-          ${fields.map(key => <th>${esc(labelFor(key))}</th>).join('')}
+          ${fields.map(key =>
+            `<th>${esc(labelFor(key))}</th>`
+          ).join('')}
           <th>Actions</th>
         </tr>
       </thead>
-
       <tbody>
-        ${rows.map((row, index) => `
+        ${rows.map(row => `
           <tr>
             ${fields.map(key =>
-              <td>${esc(cellValue(key, row[key]))}</td>
+              `<td>${esc(cellValue(key, row[key]))}</td>`
             ).join('')}
-
-            <td class="table-actions">
-              <button type="button" class="outline small-btn edit-row"
-                data-index="${index}">
-                Edit
-              </button>
-
-              ${page !== 'users'
-                ? `<button type="button" class="outline small-btn delete-row"
-                     data-index="${index}">Delete</button>`
+            <td class="actions">
+              <button class="outline small-btn"
+                data-edit="${esc(row[schema.key] ?? '')}"
+                data-table="${page}">Edit</button>
+              ${isAdmin() || page !== 'users'
+                ? `<button class="danger small-btn"
+                    data-delete="${esc(row[schema.key] ?? '')}"
+                    data-table="${page}">Delete</button>`
                 : ''}
             </td>
           </tr>
@@ -932,24 +921,28 @@ function renderTable(page, rows) {
   `;
 }
 
-function simpleTable(page, fields, limit = 100) {
+function simpleTable(page, fields, limit = 10) {
   const rows = (db[page] || []).slice(0, limit);
 
   if (!rows.length) {
-    return '<p class="empty-state">No records available.</p>';
+    return '<p class="empty-state">No records found.</p>';
   }
 
   return `
     <div class="table-container">
-      <table class="data-table">
+      <table>
         <thead>
-          <tr>${fields.map(f => <th>${esc(labelFor(f))}</th>).join('')}</tr>
+          <tr>
+            ${fields.map(key =>
+              `<th>${esc(labelFor(key))}</th>`
+            ).join('')}
+          </tr>
         </thead>
         <tbody>
           ${rows.map(row => `
             <tr>
-              ${fields.map(field =>
-                <td>${esc(cellValue(field, row[field]))}</td>
+              ${fields.map(key =>
+                `<td>${esc(cellValue(key, row[key]))}</td>`
               ).join('')}
             </tr>
           `).join('')}
@@ -959,37 +952,39 @@ function simpleTable(page, fields, limit = 100) {
   `;
 }
 
+/* =========================================================
+   PAGE EVENT HANDLERS
+   ========================================================= */
+
 function bindPage() {
-  $('#addRecord')?.addEventListener('click', () => openModal(currentPage));
+  $('#addRecord')?.addEventListener('click', () => {
+    openModal(currentPage);
+  });
+
+  $$('[data-edit]').forEach(button => {
+    button.addEventListener('click', () => {
+      editRecord(
+        button.dataset.table,
+        button.dataset.edit
+      );
+    });
+  });
+
+  $$('[data-delete]').forEach(button => {
+    button.addEventListener('click', () => {
+      deleteRecord(
+        button.dataset.table,
+        button.dataset.delete
+      );
+    });
+  });
 
   $$('[data-go]').forEach(button => {
-    button.addEventListener('click', () => showPage(button.dataset.go));
-  });
-
-  $$('.edit-row').forEach(button => {
     button.addEventListener('click', () => {
-      openModal(currentPage, Number(button.dataset.index));
+      showPage(button.dataset.go);
     });
   });
-
-  $$('.delete-row').forEach(button => {
-    button.addEventListener('click', () => {
-      deleteRecord(currentPage, Number(button.dataset.index));
-    });
-  });
-
-  $$('[data-report]').forEach(button => {
-    button.addEventListener('click', () => {
-      generateReport(button.dataset.report);
-    });
-  });
-
-  $('#exportSelected')?.addEventListener('click', () => {
-    const page = $('#exportTable')?.value;
-    if (page) exportCSV(page);
-  });
-}
-
+} 
 /* =========================================================
    FORM FIELD GENERATION
    ========================================================= */
@@ -998,42 +993,42 @@ function getChoices(type) {
   if (type === 'student') {
     return db.students.map(student => ({
       value: student.admNo,
-      label: ${student.admNo} - ${student.firstName} ${student.surname}
+      label: `${student.admNo} - ${student.firstName} ${student.surname}`
     }));
   }
 
   if (type === 'exam') {
     return db.exams.map(exam => ({
       value: exam.examId,
-      label: ${exam.year} - Term ${exam.term} - ${exam.examType}
+      label: `${exam.year} - Term ${exam.term} - ${exam.examType}`
     }));
   }
 
   if (type === 'subject') {
     return subjects.map(subject => ({
       value: subject[0],
-      label: ${subject[0]} - ${subject[1]}
+      label: `${subject[0]} - ${subject[1]}`
     }));
   }
 
   if (type === 'teacher') {
     return db.teachers.map(teacher => ({
       value: teacher.tscNo,
-      label: ${teacher.tscNo} - ${teacher.firstName} ${teacher.surname}
+      label: `${teacher.tscNo} - ${teacher.firstName} ${teacher.surname}`
     }));
   }
 
   if (type === 'class') {
     return db.classes.map(item => ({
-      value: item.className,
-      label: item.className
+      value: item.className || item.id,
+      label: item.className || `${item.form} ${item.stream || ''}`
     }));
   }
 
   if (type === 'parent') {
     return db.parents.map(parent => ({
       value: parent.parentId,
-      label: ${parent.fullName} (${parent.contact})
+      label: `${parent.fullName} (${parent.contact || ''})`
     }));
   }
 
@@ -1043,7 +1038,7 @@ function getChoices(type) {
 function fieldHTML(field, row = {}) {
   const [key, label, type = 'text', required = false, options = []] = field;
   const value = row[key] ?? '';
-  const id = field_${key};
+  const id = `field_${key}`;
   const requiredAttr = required ? 'required' : '';
   const requiredLabel = required ? ' *' : '';
 
@@ -1144,7 +1139,7 @@ function openModal(page, index = null) {
   const schema = schemas[page];
 
   $('#modalTitle').textContent =
-    ${index === null ? 'Add' : 'Edit'} ${schema.title};
+    `${index === null ? 'Add' : 'Edit'} ${schema.title}`;
 
   $('#modalEyebrow').textContent = schema.title.toUpperCase();
 
@@ -1193,7 +1188,175 @@ function getFormData(form, page) {
 }
 
 /* =========================================================
+   EDIT RECORD BY DATABASE KEY
+   ========================================================= */
+
+function editRecord(page, key) {
+  const schema = schemas[page];
+  if (!schema) return;
+
+  const index = db[page].findIndex(
+    row => String(row[schema.key]) === String(key)
+  );
+
+  if (index < 0) {
+    toast('Record could not be found.');
+    return;
+  }
+
+  openModal(page, index);
+}
+
+/* =========================================================
    SAVE RECORD
+   ========================================================= */
+
+async function saveRecord(event) {
+  event.preventDefault();
+
+  const page = currentPage;
+  const schema = schemas[page];
+
+  if (!schema) return;
+
+  if (page === 'users' && !isAdmin()) {
+    toast('Only an Administrator can manage staff accounts.');
+    return;
+  }
+
+  const form = event.target;
+  const button = form.querySelector('button[type="submit"]');
+
+  const data = getFormData(form, page);
+
+  if (page === 'results') {
+    const marks = Number(data.marks);
+
+    if (!Number.isInteger(marks) || marks < 0 || marks > 100) {
+      toast('Marks must be a whole number between 0 and 100.');
+      return;
+    }
+
+    const duplicate = db.results.some((result, index) => {
+      if (editing !== null && index === editing) return false;
+
+      return String(result.admNo) === String(data.admNo)
+        && String(result.examId) === String(data.examId)
+        && String(result.subjectCode) === String(data.subjectCode);
+    });
+
+    if (duplicate) {
+      toast('A result for this student, exam and subject already exists.');
+      return;
+    }
+  }
+
+  if (page === 'students') {
+    const duplicate = db.students.some((student, index) => {
+      if (editing !== null && index === editing) return false;
+      return String(student.admNo) === String(data.admNo);
+    });
+
+    if (duplicate) {
+      toast('This admission number is already registered.');
+      return;
+    }
+  }
+
+  if (page === 'parents') {
+    if (!data.fullName || !data.contact || !data.idNo) {
+      toast('Enter the required parent or guardian details.');
+      return;
+    }
+  }
+
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Saving...';
+  }
+
+  try {
+    const table = tableMap[page];
+    const isEditing = editing !== null;
+    const oldRow = isEditing ? db[page][editing] : null;
+
+    const payload = { ...data };
+
+    if (page === 'teachers') {
+      delete payload.subjects;
+    }
+
+    const row = toRow(payload);
+
+    let query;
+
+    if (isEditing) {
+      const primaryKey = primaryMap[page];
+
+      if (!primaryKey) {
+        throw new Error('This record type cannot be edited yet.');
+      }
+
+      query = sb
+        .from(table)
+        .update(row)
+        .eq(snake(primaryKey), oldRow[primaryKey]);
+    } else {
+      query = sb
+        .from(table)
+        .insert(row);
+    }
+
+    const { error } = await query;
+
+    if (error) throw error;
+
+    if (page === 'teachers') {
+      const teacherNo = data.tscNo;
+
+      const { error: deleteError } = await sb
+        .from('teacher_subjects')
+        .delete()
+        .eq('tsc_no', teacherNo);
+
+      if (deleteError) {
+        console.warn('Could not replace teacher subjects:', deleteError.message);
+      }
+
+      if (data.subjects?.length) {
+        const subjectRows = data.subjects.map(name => {
+          const subject = subjects.find(item => item[1] === name);
+
+          return {
+            tsc_no: teacherNo,
+            subject_code: subject ? subject[0] : name
+          };
+        });
+
+        const { error: insertError } = await sb
+          .from('teacher_subjects')
+          .insert(subjectRows);
+
+        if (insertError) throw insertError;
+      }
+    }
+
+    closeModal();
+    await refreshPage();
+    toast(isEditing ? 'Record updated successfully.' : 'Record saved successfully.');
+
+  } catch (error) {
+    console.error('Save record error:', error);
+    toast(error.message || 'Unable to save record.');
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'Save Record';
+    }
+  }
+} 
+/* =========================================================
+   SAVE RECORDS — COMPLETE VERSION
    ========================================================= */
 
 async function saveRecord(event) {
@@ -1212,15 +1375,18 @@ async function saveRecord(event) {
 
   const form = event.target;
   const data = getFormData(form, page);
-
   const submitButton = form.querySelector('button[type="submit"]');
-  if (submitButton) submitButton.disabled = true;
+
+  if (submitButton) {
+    submitButton.disabled = true;
+    submitButton.textContent = 'Saving...';
+  }
 
   try {
     /* CLASS RECORD */
     if (page === 'classes') {
       data.className =
-        Form ${data.form}${data.stream ? ' ' + data.stream : ''};
+        `Form ${data.form}${data.stream ? ' ' + data.stream : ''}`;
 
       if (!data.academicYear) {
         throw new Error('Please enter the academic year.');
@@ -1233,12 +1399,12 @@ async function saveRecord(event) {
         throw new Error('Admission number is required.');
       }
 
-      if (db.students.some(student =>
+      const duplicate = db.students.some((student, index) =>
         String(student.admNo) === String(data.admNo) &&
-        String(student.admNo) !== String(
-          wasEditing ? db.students[editIndex]?.admNo : ''
-        )
-      )) {
+        (!wasEditing || index !== editIndex)
+      );
+
+      if (duplicate) {
         throw new Error('This admission number is already registered.');
       }
 
@@ -1261,16 +1427,17 @@ async function saveRecord(event) {
         throw new Error('Marks must be a whole number between 0 and 100.');
       }
 
-      const duplicate = db.results.some(result =>
+      const duplicate = db.results.some((result, index) =>
         String(result.admNo) === String(data.admNo) &&
         String(result.examId) === String(data.examId) &&
         String(result.subjectCode) === String(data.subjectCode) &&
-        (!wasEditing ||
-          String(result.resultId) !== String(db.results[editIndex]?.resultId))
+        (!wasEditing || index !== editIndex)
       );
 
       if (duplicate) {
-        throw new Error('Marks for this student, examination and subject already exist. Edit the existing result instead.');
+        throw new Error(
+          'Marks for this student, examination and subject already exist. Edit the existing result instead.'
+        );
       }
     }
 
@@ -1285,7 +1452,7 @@ async function saveRecord(event) {
       }
     }
 
-    /* USER ACCOUNT */
+    /* STAFF ACCOUNTS */
     if (page === 'users') {
       if (wasEditing) {
         const existing = db.users[editIndex];
@@ -1337,7 +1504,9 @@ async function saveRecord(event) {
           throw new Error(details);
         }
 
-        if (response?.error) throw new Error(response.error);
+        if (response?.error) {
+          throw new Error(response.error);
+        }
 
         toast(response?.message || 'Staff account created successfully.');
       }
@@ -1348,7 +1517,7 @@ async function saveRecord(event) {
       return;
     }
 
-    /* CONVERT FORM DATA TO DATABASE COLUMNS */
+    /* DATABASE CONVERSION */
     const table = tableMap[page];
     const payload = toRow(data);
 
@@ -1356,12 +1525,11 @@ async function saveRecord(event) {
       throw new Error('Database table mapping is missing.');
     }
 
-    /* CLASSES: GENERATE CLASS NAME */
     if (page === 'classes') {
       payload.class_name = data.className;
     }
 
-    /* FEE STRUCTURE USES A COMPOSITE KEY */
+    /* FEE STRUCTURE */
     if (page === 'fee-structure') {
       const { error } = await sb
         .from(table)
@@ -1394,7 +1562,7 @@ async function saveRecord(event) {
       if (error) throw error;
     }
 
-    /* SAVE TEACHER SUBJECT LINKS */
+    /* TEACHER SUBJECT LINKS */
     if (page === 'teachers') {
       const tscNo = data.tscNo;
 
@@ -1436,29 +1604,64 @@ async function saveRecord(event) {
     console.error('Save record error:', error);
     toast(error.message || 'Unable to save record.');
   } finally {
-    if (submitButton) submitButton.disabled = false;
+    if (submitButton) {
+      submitButton.disabled = false;
+      submitButton.textContent = 'Save Record';
+    }
   }
+}
+
+/* =========================================================
+   EDIT RECORD
+   ========================================================= */
+
+function editRecord(page, key) {
+  const schema = schemas[page];
+
+  if (!schema) return;
+
+  const index = db[page].findIndex(
+    row => String(row[schema.key]) === String(key)
+  );
+
+  if (index < 0) {
+    toast('Record could not be found.');
+    return;
+  }
+
+  openModal(page, index);
 }
 
 /* =========================================================
    DELETE RECORDS
    ========================================================= */
 
-async function deleteRecord(page, index) {
+async function deleteRecord(page, key) {
   if (page === 'users') {
     toast('Staff accounts cannot be deleted from this screen.');
     return;
   }
 
-  const record = db[page]?.[index];
+  const schema = schemas[page];
   const table = tableMap[page];
 
-  if (!record || !table) {
+  if (!schema || !table) {
     toast('Unable to identify this record.');
     return;
   }
 
-  if (!confirm('Are you sure you want to delete this record?')) return;
+  const record = db[page].find(
+    row => String(row[schema.key]) === String(key)
+  );
+
+  if (!record) {
+    toast('Record could not be found.');
+    return;
+  }
+
+  if (!confirm('Are you sure you want to delete this record?')) {
+    return;
+  }
 
   try {
     if (page === 'fee-structure') {
@@ -1503,8 +1706,7 @@ async function deleteRecord(page, index) {
     console.error('Delete record error:', error);
     toast(error.message || 'Unable to delete record.');
   }
-}
-
+} 
 /* =========================================================
    REPORTS
    ========================================================= */
@@ -1575,7 +1777,7 @@ function generateReport(type) {
 }
 
 /* =========================================================
-   SETTINGS AND EXPORT
+   SETTINGS
    ========================================================= */
 
 function settingsPage() {
@@ -1623,6 +1825,10 @@ function settingsPage() {
   `;
 }
 
+/* =========================================================
+   CSV EXPORT
+   ========================================================= */
+
 function exportCSV(page) {
   const rows = db[page] || [];
 
@@ -1638,7 +1844,7 @@ function exportCSV(page) {
       ? ''
       : String(value);
 
-    return "${text.replace(/"/g, '""')}";
+    return `"${text.replace(/"/g, '""')}"`;
   };
 
   const csv = [
@@ -1648,7 +1854,7 @@ function exportCSV(page) {
     )
   ].join('\n');
 
-  download(csv, ${page}-export.csv, 'text/csv;charset=utf-8;');
+  download(csv, `${page}-export.csv`, 'text/csv;charset=utf-8;');
 }
 
 function download(content, name, type = 'text/plain') {
