@@ -85,6 +85,8 @@ const titles = {
 
 /* =========================================================
    FORM DEFINITIONS
+   Field format:
+   [databaseProperty, label, inputType, required, options]
    ========================================================= */
 
 const schemas = {
@@ -193,7 +195,7 @@ const schemas = {
     title: 'Fee payments',
     key: 'receiptNo',
     fields: [
-      ['receiptNo', 'Receipt number', 'text', true],
+      ['receiptNo', 'Receipt number', 'text', false],
       ['admNo', 'Student', 'student', true],
       ['term', 'Term', 'select', true, ['1', '2', '3']],
       ['year', 'Year', 'number', true],
@@ -277,8 +279,7 @@ function toRow(obj) {
 }
 
 function isAdmin() {
-  const role = String(currentUser?.role || '').toLowerCase();
-  return ['administrator', 'admin', 'super administrator', 'super admin'].includes(role);
+  return String(currentUser?.role || '').toLowerCase() === 'administrator';
 }
 
 function loadDB() {
@@ -349,12 +350,487 @@ function today() {
   const d = new Date();
   const offset = d.getTimezoneOffset() * 60000;
   return new Date(d.getTime() - offset).toISOString().slice(0, 10);
-} 
+}
+
+
+/* =========================================================
+   AUTOMATIC FEE RECEIPTS
+   ========================================================= */
+
+async function generateReceiptNumber() { 
+  // Format: IB + YYMMDD + 4 digits (12 characters).
+  // The number is checked against Supabase before it is used.
+  const datePart = today().replace(/-/g, '').slice(2);
+
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const randomPart = String(Math.floor(1000 + Math.random() * 9000));
+    const receiptNo = `IB${datePart}${randomPart}`;
+
+    if (db.fees.some(item => String(item.receiptNo) === receiptNo)) {
+      continue;
+    }
+
+    const { data, error } = await sb
+      .from('fees')
+      .select('receipt_no')
+      .eq('receipt_no', receiptNo)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) return receiptNo;
+  }
+
+  throw new Error('A unique receipt number could not be generated. Please try again.');
+}
+
+function getFeeStudent(payment) {
+  return db.students.find(
+    student => String(student.admNo) === String(payment.admNo)
+  ) || null;
+}
+
+function feeReceiptHTML(payment) {
+  const student = getFeeStudent(payment);
+  const studentName = student
+    ? [student.firstName, student.otherNames, student.surname].filter(Boolean).join(' ')
+    : 'Student record not found';
+  const admissionNo = payment.admNo ?? '—';
+  const amount = Number(payment.amountPaid || 0).toLocaleString('en-KE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+  const paymentDate = payment.paymentDate || '—';
+
+  return `
+    <article class="fee-receipt">
+      <header class="receipt-header">
+        <div class="receipt-crest">IB</div>
+        <div>
+          <h1>ITEN BOYS HIGH SCHOOL</h1>
+          <p>STUDENT MANAGEMENT SYSTEM</p>
+        </div>
+      </header>
+
+      <div class="receipt-title">
+        <h2>OFFICIAL FEE PAYMENT RECEIPT</h2>
+        <span>Receipt No: <strong>${esc(payment.receiptNo)}</strong></span>
+      </div>
+
+      <div class="receipt-status">PAYMENT RECEIVED</div>
+
+      <section class="receipt-details">
+        <div><span>Student Name</span><strong>${esc(studentName)}</strong></div>
+        <div><span>Admission Number</span><strong>${esc(admissionNo)}</strong></div>
+        <div><span>Academic Year</span><strong>${esc(payment.year)}</strong></div>
+        <div><span>Term</span><strong>${esc(payment.term)}</strong></div>
+        <div><span>Date of Payment</span><strong>${esc(paymentDate)}</strong></div>
+        <div class="receipt-amount"><span>Amount Paid</span><strong>KSh ${esc(amount)}</strong></div>
+      </section>
+
+      <p class="receipt-words">This receipt confirms that the payment stated above has been recorded by the school.</p>
+
+      <footer class="receipt-footer">
+        <div>____________________________<br>Authorised by</div>
+        <div>____________________________<br>School stamp</div>
+      </footer>
+      <p class="receipt-note">Please keep this receipt for your records.</p>
+    </article>
+  `;
+}
+
+function showFeeReceipt(receiptNo) {
+  const payment = db.fees.find(
+    item => String(item.receiptNo) === String(receiptNo)
+  );
+
+  if (!payment) {
+    toast('The payment was saved, but its receipt could not be found. Refresh the page and try View Receipt.');
+    return;
+  }
+
+  let overlay = document.getElementById('feeReceiptOverlay');
+
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'feeReceiptOverlay';
+    overlay.className = 'fee-receipt-overlay';
+    document.body.appendChild(overlay);
+  }
+
+  overlay.innerHTML = `
+    <div class="fee-receipt-dialog" role="dialog" aria-modal="true" aria-label="Fee payment receipt">
+      <div class="fee-receipt-toolbar">
+        <strong>Fee payment receipt</strong>
+        <div>
+          <button type="button" class="outline small-btn" id="printFeeReceipt">Print / Save PDF</button>
+          <button type="button" class="outline small-btn" id="closeFeeReceipt">Close</button>
+        </div>
+      </div>
+      ${feeReceiptHTML(payment)}
+    </div>
+  `;
+
+  overlay.classList.add('visible');
+
+  document.getElementById('printFeeReceipt')?.addEventListener('click', () => {
+    printFeeReceipt(receiptNo);
+  });
+
+  document.getElementById('closeFeeReceipt')?.addEventListener('click', () => {
+    overlay.classList.remove('visible');
+  });
+}
+
+function printFeeReceipt(receiptNo) {
+  const payment = db.fees.find(
+    item => String(item.receiptNo) === String(receiptNo)
+  );
+
+  if (!payment) {
+    toast('Receipt not found. Refresh the page and try again.');
+    return;
+  }
+
+  const printWindow = window.open('', '_blank');
+
+  if (!printWindow) {
+    toast('The print window was blocked. Allow pop-ups for this site, then try again.');
+    return;
+  }
+
+  const receipt = feeReceiptHTML(payment);
+
+  printWindow.document.open();
+  printWindow.document.write(`<!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Fee Receipt ${esc(payment.receiptNo)}</title>
+      <style>
+        * { box-sizing: border-box; }
+        body {
+          margin: 0;
+          padding: 24px;
+          background: #f2f4f7;
+          color: #172536;
+          font-family: Arial, Helvetica, sans-serif;
+        }
+        .fee-receipt {
+          width: 100%;
+          max-width: 760px;
+          margin: 0 auto;
+          padding: 34px;
+          background: #fff;
+          border: 1px solid #d9dee7;
+        }
+        .receipt-header {
+          display: flex;
+          align-items: center;
+          gap: 16px;
+          padding-bottom: 20px;
+          border-bottom: 3px solid #10243c;
+        }
+        .receipt-crest {
+          width: 58px;
+          height: 58px;
+          display: grid;
+          place-items: center;
+          border-radius: 50%;
+          background: #10243c;
+          color: #d4af6a;
+          font-size: 22px;
+          font-weight: 800;
+        }
+        .receipt-header h1 { margin: 0; font-size: 23px; letter-spacing: .5px; }
+        .receipt-header p { margin: 5px 0 0; color: #64748b; font-size: 11px; letter-spacing: 1.5px; }
+        .receipt-title {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 16px;
+          margin: 24px 0 18px;
+        }
+        .receipt-title h2 { margin: 0; font-size: 17px; }
+        .receipt-title span { font-size: 12px; }
+        .receipt-status {
+          display: inline-block;
+          padding: 7px 12px;
+          border: 1px solid #287a50;
+          color: #287a50;
+          font-size: 11px;
+          font-weight: 800;
+          letter-spacing: 1px;
+        }
+        .receipt-details { margin-top: 22px; border-top: 1px solid #d9dee7; }
+        .receipt-details > div {
+          display: flex;
+          justify-content: space-between;
+          gap: 20px;
+          padding: 13px 4px;
+          border-bottom: 1px solid #e5e9ef;
+          font-size: 13px;
+        }
+        .receipt-details span { color: #64748b; }
+        .receipt-details strong { text-align: right; }
+        .receipt-amount { margin-top: 8px; background: #f4f6f9; font-size: 16px !important; }
+        .receipt-amount strong { color: #10243c; font-size: 19px; }
+        .receipt-words { margin: 22px 0; color: #475569; font-size: 12px; line-height: 1.6; }
+        .receipt-footer { display: flex; justify-content: space-between; gap: 28px; margin-top: 46px; }
+        .receipt-footer div { min-width: 42%; text-align: center; font-size: 11px; line-height: 1.8; }
+        .receipt-note { margin: 28px 0 0; text-align: center; color: #64748b; font-size: 10px; }
+        @page { size: A4; margin: 15mm; }
+        @media print {
+          body { padding: 0; background: #fff; }
+          .fee-receipt { max-width: none; border: 0; padding: 12px; }
+        }
+      </style>
+    </head>
+    <body>${receipt}</body>
+    </html>`);
+  printWindow.document.close();
+  printWindow.focus();
+
+  window.setTimeout(() => {
+    printWindow.print();
+  }, 300);
+}
+
+/* =========================================================
+   STAFF INVITATION AND PASSWORD ACTIVATION
+   ========================================================= */
+
+function checkInvitationLink() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('invite') !== '1') return;
+
+  $('#loginScreen')?.classList.add('hidden');
+  $('#app')?.classList.add('hidden');
+  $('#passwordSetupScreen')?.classList.remove('hidden');
+
+  const emailField = $('#inviteEmail');
+  const emailFromLink = params.get('email');
+  if (emailField && emailFromLink) emailField.value = emailFromLink;
+}
+
+function invitationMessage(element, message, kind = 'error') {
+  if (!element) return;
+  element.textContent = message;
+  element.classList.remove('error', 'success');
+  element.classList.add(kind);
+  element.style.display = 'block';
+}
+
+async function setInvitedUserPassword(event) {
+  event.preventDefault();
+
+  const form = event.currentTarget;
+  const email = ($('#inviteEmail')?.value || '').trim().toLowerCase();
+  const token = ($('#inviteToken')?.value || '').trim();
+  const password = $('#newPassword')?.value || '';
+  const confirmation = $('#confirmPassword')?.value || '';
+  const errorBox = $('#passwordSetupError');
+  const successBox = $('#passwordSetupSuccess');
+  const submitButton = form.querySelector('button[type="submit"]');
+
+  if (errorBox) {
+    errorBox.textContent = '';
+    errorBox.style.display = 'none';
+  }
+  if (successBox) {
+    successBox.textContent = '';
+    successBox.style.display = 'none';
+  }
+
+  if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
+    invitationMessage(errorBox, 'Enter the email address that received the invitation.');
+    return;
+  }
+  if (!/^\d{6}$/.test(token)) {
+    invitationMessage(errorBox, 'Enter the six-digit verification code from your invitation email.');
+    return;
+  }
+  if (password.length < 8) {
+    invitationMessage(errorBox, 'Your password must contain at least 8 characters.');
+    return;
+  }
+  if (password !== confirmation) {
+    invitationMessage(errorBox, 'The passwords do not match. Please enter them again.');
+    return;
+  }
+
+  if (submitButton) {
+    submitButton.disabled = true;
+    submitButton.textContent = 'Verifying invitation…';
+  }
+
+  try {
+    const { data, error } = await sb.auth.verifyOtp({
+      email,
+      token,
+      type: 'invite'
+    });
+    if (error) throw error;
+    if (!data?.session) {
+      throw new Error('The invitation could not start a verified session. Ask the Administrator to send a new invitation.');
+    }
+
+    const { error: passwordError } = await sb.auth.updateUser({ password });
+    if (passwordError) throw passwordError;
+
+    invitationMessage(
+      successBox,
+      'Your account is activated and your password has been created. Returning to sign in…',
+      'success'
+    );
+    form.reset();
+
+    const { error: signOutError } = await sb.auth.signOut();
+    if (signOutError) console.warn('Account activated, but sign-out failed:', signOutError.message);
+
+    window.history.replaceState({}, document.title, window.location.pathname);
+    window.setTimeout(() => {
+      $('#passwordSetupScreen')?.classList.add('hidden');
+      $('#loginScreen')?.classList.remove('hidden');
+      $('#app')?.classList.add('hidden');
+      $('#loginUser')?.focus();
+    }, 2500);
+  } catch (error) {
+    console.error('Staff account activation error:', error);
+    const message = String(error?.message || '').toLowerCase();
+    if (message.includes('expired') || message.includes('invalid') || message.includes('token')) {
+      invitationMessage(errorBox, 'This invitation code is invalid or has expired. Contact the Administrator and request a new invitation.');
+    } else {
+      invitationMessage(errorBox, error.message || 'Unable to activate the account. Please try again or contact the Administrator.');
+    }
+  } finally {
+    if (submitButton) {
+      submitButton.disabled = false;
+      submitButton.textContent = 'Verify and Create Password';
+    }
+  }
+}
+
 /* =========================================================
    APPLICATION INITIALIZATION
    ========================================================= */
 
 function init() {
+  if (!document.getElementById('feeReceiptStyles')) {
+   const receiptStyles = document.createElement('style');
+receiptStyles.id = 'feeReceiptStyles';
+    receiptStyles.textContent = `
+      .fee-receipt-overlay {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        overflow-y: auto;
+        padding: 24px;
+        background: rgba(10, 20, 35, .72);
+      }
+      .fee-receipt-overlay.visible {
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+      }
+      .fee-receipt-dialog {
+        width: min(100%, 820px);
+        margin: auto;
+        padding: 18px;
+        border-radius: 12px;
+        background: #f2f4f7;
+        box-shadow: 0 20px 60px rgba(0,0,0,.25);
+      }
+      .fee-receipt-toolbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      .fee-receipt-toolbar > div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .fee-receipt {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 34px;
+        background: #fff;
+        border: 1px solid #d9dee7;
+        color: #172536;
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      .receipt-header {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding-bottom: 20px;
+        border-bottom: 3px solid #10243c;
+      }
+      .receipt-crest {
+        width: 58px;
+        height: 58px;
+        flex: 0 0 58px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: #10243c;
+        color: #d4af6a;
+        font-size: 22px;
+        font-weight: 800;
+      }
+      .receipt-header h1 { margin: 0; font-size: 23px; letter-spacing: .5px; }
+      .receipt-header p { margin: 5px 0 0; color: #64748b; font-size: 11px; letter-spacing: 1.5px; }
+      .receipt-title {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        margin: 24px 0 18px;
+      }
+      .receipt-title h2 { margin: 0; font-size: 17px; }
+      .receipt-title span { font-size: 12px; }
+      .receipt-status {
+        display: inline-block;
+        padding: 7px 12px;
+        border: 1px solid #287a50;
+        color: #287a50;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 1px;
+      }
+      .receipt-details { margin-top: 22px; border-top: 1px solid #d9dee7; }
+      .receipt-details > div {
+        display: flex;
+        justify-content: space-between;
+        gap: 20px;
+        padding: 13px 4px;
+        border-bottom: 1px solid #e5e9ef;
+        font-size: 13px;
+      }
+      .receipt-details span { color: #64748b; }
+      .receipt-details strong { text-align: right; }
+      .receipt-amount { margin-top: 8px; background: #f4f6f9; font-size: 16px !important; }
+      .receipt-amount strong { color: #10243c; font-size: 19px; }
+      .receipt-words { margin: 22px 0; color: #475569; font-size: 12px; line-height: 1.6; }
+      .receipt-footer { display: flex; justify-content: space-between; gap: 28px; margin-top: 46px; }
+      .receipt-footer div { min-width: 42%; text-align: center; font-size: 11px; line-height: 1.8; }
+      .receipt-note { margin: 28px 0 0; text-align: center; color: #64748b; font-size: 10px; }
+      @media (max-width: 600px) {
+        .fee-receipt-overlay { padding: 8px; }
+        .fee-receipt-dialog { padding: 10px; }
+        .fee-receipt { padding: 18px; }
+        .receipt-header h1 { font-size: 17px; }
+        .receipt-title { align-items: flex-start; flex-direction: column; }
+        .receipt-details > div { font-size: 12px; }
+      }
+    `;
+    document.head.appendChild(receiptStyles);
+  }
+
   $('#loginForm')?.addEventListener('submit', login);
   $('#logoutBtn')?.addEventListener('click', logout);
 
@@ -367,160 +843,24 @@ function init() {
   $('#cancelModal')?.addEventListener('click', closeModal);
   $('#recordForm')?.addEventListener('submit', saveRecord);
 
-  $('#passwordSetupForm')?.addEventListener(
-    'submit',
-    setInvitedUserPassword
-  );
-
+  $('#passwordSetupForm')?.addEventListener('submit', setInvitedUserPassword);
   $('#backToLogin')?.addEventListener('click', () => {
+    window.history.replaceState({}, document.title, window.location.pathname);
     $('#passwordSetupScreen')?.classList.add('hidden');
     $('#loginScreen')?.classList.remove('hidden');
   });
+  checkInvitationLink();
 
   const loginUser = $('#loginUser');
-
   if (loginUser) {
     loginUser.type = 'email';
     loginUser.autocomplete = 'username';
   }
 
   const hint = $('.hint');
-
   if (hint) {
     hint.textContent =
       'Sign in using your registered Supabase email address and password.';
-  }
-
-  checkInvitationLink();
-}
-
-/* =========================================================
-   STAFF INVITATION AND PASSWORD SETUP
-   ========================================================= */
-
-function checkInvitationLink() {
-  const params = new URLSearchParams(window.location.search);
-
-  if (params.get('invite') !== '1') return;
-
-  const setupScreen = $('#passwordSetupScreen');
-  const loginScreen = $('#loginScreen');
-  const appScreen = $('#app');
-
-  if (!setupScreen) {
-    console.error('Password setup screen is missing from index.html.');
-    return;
-  }
-
-  loginScreen?.classList.add('hidden');
-  appScreen?.classList.add('hidden');
-  setupScreen.classList.remove('hidden');
-
-  $('#passwordSetupError').textContent = '';
-  $('#passwordSetupSuccess').textContent = '';
-
-  $('#inviteEmail')?.focus();
-}
-
-async function setInvitedUserPassword(event) {
-  event.preventDefault();
-
-  const errorBox = $('#passwordSetupError');
-  const successBox = $('#passwordSetupSuccess');
-  const button = $('#passwordSetupForm button[type="submit"]');
-
-  errorBox.textContent = '';
-  successBox.textContent = '';
-
-  const email = $('#inviteEmail')?.value.trim().toLowerCase() || '';
-  const token = $('#inviteToken')?.value.trim().replace(/\s/g, '') || '';
-  const password = $('#newPassword')?.value || '';
-  const confirmPassword = $('#confirmPassword')?.value || '';
-
-  if (!email || !token) {
-    errorBox.textContent =
-      'Please enter your invited email address and verification code.';
-    return;
-  }
-
-  if (password.length < 8) {
-    errorBox.textContent =
-      'Your password must contain at least 8 characters.';
-    return;
-  }
-
-  if (password !== confirmPassword) {
-    errorBox.textContent = 'The passwords do not match.';
-    return;
-  }
-
-  if (button) {
-    button.disabled = true;
-    button.textContent = 'Verifying invitation...';
-  }
-
-  try {
-    const { data, error } = await sb.auth.verifyOtp({
-      email,
-      token,
-      type: 'invite'
-    });
-
-    if (error) throw error;
-
-    if (!data.session) {
-      throw new Error(
-        'Email verification did not create a session. Please request a new invitation.'
-      );
-    }
-
-    const { error: passwordError } = await sb.auth.updateUser({
-      password
-    });
-
-    if (passwordError) throw passwordError;
-
-    successBox.textContent =
-      'Your email has been verified and your password created successfully. You can now sign in.';
-
-    $('#passwordSetupForm').reset();
-
-    const { error: signOutError } = await sb.auth.signOut();
-
-    if (signOutError) {
-      console.warn('Sign-out warning:', signOutError.message);
-    }
-
-    window.history.replaceState(
-      {},
-      document.title,
-      window.location.pathname
-    );
-
-    setTimeout(() => {
-      $('#passwordSetupScreen')?.classList.add('hidden');
-      $('#loginScreen')?.classList.remove('hidden');
-
-      const loginError = $('#loginError');
-
-      if (loginError) {
-        loginError.textContent =
-          'Password created successfully. Please sign in.';
-      }
-    }, 2500);
-
-  } catch (error) {
-    console.error('Invitation activation error:', error);
-
-    errorBox.textContent =
-      error.message ||
-      'Unable to verify the invitation. Check your code and try again.';
-
-  } finally {
-    if (button) {
-      button.disabled = false;
-      button.textContent = 'Verify and Create Password';
-    }
   }
 }
 
@@ -641,10 +981,7 @@ async function loadSchoolData() {
     .select('tsc_no,subject_code');
 
   if (subjectError) {
-    console.warn(
-      'Teacher subjects could not be loaded:',
-      subjectError.message
-    );
+    console.warn('Teacher subjects could not be loaded:', subjectError.message);
   }
 
   for (const teacher of db.teachers) {
@@ -660,16 +997,14 @@ async function loadSchoolData() {
 async function refreshPage() {
   await loadSchoolData();
   showPage(currentPage);
-} 
+}
+
 /* =========================================================
    ROLE PERMISSIONS
    ========================================================= */
 
 const rolePages = {
-  administrator: Object.keys(titles),
-  admin: Object.keys(titles),
-  'super administrator': Object.keys(titles),
-  'super admin': Object.keys(titles),
+  'administrator': Object.keys(titles),
 
   'head teacher': [
     'dashboard', 'classes', 'students', 'parents',
@@ -683,28 +1018,30 @@ const rolePages = {
     'fees', 'fee-structure', 'reports'
   ],
 
-  teacher: [
+  'teacher': [
     'dashboard', 'students', 'exams',
     'results', 'attendance', 'reports'
   ],
 
-  finance: [
+  'finance': [
     'dashboard', 'students', 'fees', 'fee-structure', 'reports'
   ],
 
-  registrar: [
+  'registrar': [
     'dashboard', 'students', 'parents', 'classes', 'reports'
   ],
 
-  librarian: ['dashboard', 'students'],
+  'librarian': ['dashboard', 'students'],
+
   'boarding master': ['dashboard', 'students', 'attendance'],
 
-  secretary: [
+  'secretary': [
     'dashboard', 'students', 'parents', 'teachers', 'reports'
   ],
 
   'guidance & counselling': ['dashboard', 'students'],
-  storekeeper: ['dashboard']
+
+  'storekeeper': ['dashboard']
 };
 
 function canAccessPage(page) {
@@ -889,29 +1226,35 @@ function renderTable(page, rows) {
   const fields = schema.fields.map(field => field[0]);
 
   return `
-    <table>
+    <table class="data-table">
       <thead>
         <tr>
-          ${fields.map(key =>
-            `<th>${esc(labelFor(key))}</th>`
-          ).join('')}
+          ${fields.map(key => `<th>${esc(labelFor(key))}</th>`).join('')}
           <th>Actions</th>
         </tr>
       </thead>
+
       <tbody>
-        ${rows.map(row => `
+        ${rows.map((row, index) => `
           <tr>
             ${fields.map(key =>
               `<td>${esc(cellValue(key, row[key]))}</td>`
             ).join('')}
-            <td class="actions">
-              <button class="outline small-btn"
-                data-edit="${esc(row[schema.key] ?? '')}"
-                data-table="${page}">Edit</button>
-              ${isAdmin() || page !== 'users'
-                ? `<button class="danger small-btn"
-                    data-delete="${esc(row[schema.key] ?? '')}"
-                    data-table="${page}">Delete</button>`
+
+            <td class="table-actions">
+              <button type="button" class="outline small-btn edit-row"
+                data-index="${index}">
+                Edit
+              </button>
+
+              ${page === 'fees'
+                ? `<button type="button" class="outline small-btn view-receipt"
+                     data-receipt="${esc(row.receiptNo)}">View Receipt</button>`
+                : ''}
+
+              ${page !== 'users'
+                ? `<button type="button" class="outline small-btn delete-row"
+                     data-index="${index}">Delete</button>`
                 : ''}
             </td>
           </tr>
@@ -921,28 +1264,24 @@ function renderTable(page, rows) {
   `;
 }
 
-function simpleTable(page, fields, limit = 10) {
+function simpleTable(page, fields, limit = 100) {
   const rows = (db[page] || []).slice(0, limit);
 
   if (!rows.length) {
-    return '<p class="empty-state">No records found.</p>';
+    return '<p class="empty-state">No records available.</p>';
   }
 
   return `
     <div class="table-container">
-      <table>
+      <table class="data-table">
         <thead>
-          <tr>
-            ${fields.map(key =>
-              `<th>${esc(labelFor(key))}</th>`
-            ).join('')}
-          </tr>
+          <tr>${fields.map(f => `<th>${esc(labelFor(f))}</th>`).join('')}</tr>
         </thead>
         <tbody>
           ${rows.map(row => `
             <tr>
-              ${fields.map(key =>
-                `<td>${esc(cellValue(key, row[key]))}</td>`
+              ${fields.map(field =>
+                `<td>${esc(cellValue(field, row[field]))}</td>`
               ).join('')}
             </tr>
           `).join('')}
@@ -952,39 +1291,43 @@ function simpleTable(page, fields, limit = 10) {
   `;
 }
 
-/* =========================================================
-   PAGE EVENT HANDLERS
-   ========================================================= */
-
 function bindPage() {
-  $('#addRecord')?.addEventListener('click', () => {
-    openModal(currentPage);
-  });
-
-  $$('[data-edit]').forEach(button => {
-    button.addEventListener('click', () => {
-      editRecord(
-        button.dataset.table,
-        button.dataset.edit
-      );
-    });
-  });
-
-  $$('[data-delete]').forEach(button => {
-    button.addEventListener('click', () => {
-      deleteRecord(
-        button.dataset.table,
-        button.dataset.delete
-      );
-    });
-  });
+  $('#addRecord')?.addEventListener('click', () => openModal(currentPage));
 
   $$('[data-go]').forEach(button => {
+    button.addEventListener('click', () => showPage(button.dataset.go));
+  });
+
+  $$('.edit-row').forEach(button => {
     button.addEventListener('click', () => {
-      showPage(button.dataset.go);
+      openModal(currentPage, Number(button.dataset.index));
     });
   });
-} 
+
+  $$('.delete-row').forEach(button => {
+    button.addEventListener('click', () => {
+      deleteRecord(currentPage, Number(button.dataset.index));
+    });
+  });
+
+  $$('.view-receipt').forEach(button => {
+    button.addEventListener('click', () => {
+      showFeeReceipt(button.dataset.receipt);
+    });
+  });
+
+  $$('[data-report]').forEach(button => {
+    button.addEventListener('click', () => {
+      generateReport(button.dataset.report);
+    });
+  });
+
+  $('#exportSelected')?.addEventListener('click', () => {
+    const page = $('#exportTable')?.value;
+    if (page) exportCSV(page);
+  });
+}
+
 /* =========================================================
    FORM FIELD GENERATION
    ========================================================= */
@@ -1020,15 +1363,14 @@ function getChoices(type) {
 
   if (type === 'class') {
     return db.classes.map(item => ({
-      value: item.className || item.id,
-      label: item.className || `${item.form} ${item.stream || ''}`
+      value: item.className,
+      label: item.className
     }));
-  }
-
+  } 
   if (type === 'parent') {
     return db.parents.map(parent => ({
       value: parent.parentId,
-      label: `${parent.fullName} (${parent.contact || ''})`
+      label: `${parent.fullName} (${parent.contact})`
     }));
   }
 
@@ -1050,6 +1392,18 @@ function fieldHTML(field, row = {}) {
         <label for="${id}">${esc(label)}${requiredLabel}</label>
         <input id="${id}" name="${key}" type="email"
           value="${esc(value)}" readonly>
+      </div>
+    `;
+  }
+
+  if (currentPage === 'fees' && key === 'receiptNo') {
+    return `
+      <div class="form-group">
+        <label for="${id}">Receipt number</label>
+        <input id="${id}" name="${key}" type="text"
+          value="${esc(value)}" readonly
+          placeholder="Generated automatically after saving">
+        <small>A unique receipt number will be assigned automatically.</small>
       </div>
     `;
   }
@@ -1188,175 +1542,7 @@ function getFormData(form, page) {
 }
 
 /* =========================================================
-   EDIT RECORD BY DATABASE KEY
-   ========================================================= */
-
-function editRecord(page, key) {
-  const schema = schemas[page];
-  if (!schema) return;
-
-  const index = db[page].findIndex(
-    row => String(row[schema.key]) === String(key)
-  );
-
-  if (index < 0) {
-    toast('Record could not be found.');
-    return;
-  }
-
-  openModal(page, index);
-}
-
-/* =========================================================
    SAVE RECORD
-   ========================================================= */
-
-async function saveRecord(event) {
-  event.preventDefault();
-
-  const page = currentPage;
-  const schema = schemas[page];
-
-  if (!schema) return;
-
-  if (page === 'users' && !isAdmin()) {
-    toast('Only an Administrator can manage staff accounts.');
-    return;
-  }
-
-  const form = event.target;
-  const button = form.querySelector('button[type="submit"]');
-
-  const data = getFormData(form, page);
-
-  if (page === 'results') {
-    const marks = Number(data.marks);
-
-    if (!Number.isInteger(marks) || marks < 0 || marks > 100) {
-      toast('Marks must be a whole number between 0 and 100.');
-      return;
-    }
-
-    const duplicate = db.results.some((result, index) => {
-      if (editing !== null && index === editing) return false;
-
-      return String(result.admNo) === String(data.admNo)
-        && String(result.examId) === String(data.examId)
-        && String(result.subjectCode) === String(data.subjectCode);
-    });
-
-    if (duplicate) {
-      toast('A result for this student, exam and subject already exists.');
-      return;
-    }
-  }
-
-  if (page === 'students') {
-    const duplicate = db.students.some((student, index) => {
-      if (editing !== null && index === editing) return false;
-      return String(student.admNo) === String(data.admNo);
-    });
-
-    if (duplicate) {
-      toast('This admission number is already registered.');
-      return;
-    }
-  }
-
-  if (page === 'parents') {
-    if (!data.fullName || !data.contact || !data.idNo) {
-      toast('Enter the required parent or guardian details.');
-      return;
-    }
-  }
-
-  if (button) {
-    button.disabled = true;
-    button.textContent = 'Saving...';
-  }
-
-  try {
-    const table = tableMap[page];
-    const isEditing = editing !== null;
-    const oldRow = isEditing ? db[page][editing] : null;
-
-    const payload = { ...data };
-
-    if (page === 'teachers') {
-      delete payload.subjects;
-    }
-
-    const row = toRow(payload);
-
-    let query;
-
-    if (isEditing) {
-      const primaryKey = primaryMap[page];
-
-      if (!primaryKey) {
-        throw new Error('This record type cannot be edited yet.');
-      }
-
-      query = sb
-        .from(table)
-        .update(row)
-        .eq(snake(primaryKey), oldRow[primaryKey]);
-    } else {
-      query = sb
-        .from(table)
-        .insert(row);
-    }
-
-    const { error } = await query;
-
-    if (error) throw error;
-
-    if (page === 'teachers') {
-      const teacherNo = data.tscNo;
-
-      const { error: deleteError } = await sb
-        .from('teacher_subjects')
-        .delete()
-        .eq('tsc_no', teacherNo);
-
-      if (deleteError) {
-        console.warn('Could not replace teacher subjects:', deleteError.message);
-      }
-
-      if (data.subjects?.length) {
-        const subjectRows = data.subjects.map(name => {
-          const subject = subjects.find(item => item[1] === name);
-
-          return {
-            tsc_no: teacherNo,
-            subject_code: subject ? subject[0] : name
-          };
-        });
-
-        const { error: insertError } = await sb
-          .from('teacher_subjects')
-          .insert(subjectRows);
-
-        if (insertError) throw insertError;
-      }
-    }
-
-    closeModal();
-    await refreshPage();
-    toast(isEditing ? 'Record updated successfully.' : 'Record saved successfully.');
-
-  } catch (error) {
-    console.error('Save record error:', error);
-    toast(error.message || 'Unable to save record.');
-  } finally {
-    if (button) {
-      button.disabled = false;
-      button.textContent = 'Save Record';
-    }
-  }
-} 
-/* =========================================================
-   SAVE RECORDS — COMPLETE VERSION
    ========================================================= */
 
 async function saveRecord(event) {
@@ -1375,12 +1561,9 @@ async function saveRecord(event) {
 
   const form = event.target;
   const data = getFormData(form, page);
-  const submitButton = form.querySelector('button[type="submit"]');
 
-  if (submitButton) {
-    submitButton.disabled = true;
-    submitButton.textContent = 'Saving...';
-  }
+  const submitButton = form.querySelector('button[type="submit"]');
+  if (submitButton) submitButton.disabled = true;
 
   try {
     /* CLASS RECORD */
@@ -1399,12 +1582,12 @@ async function saveRecord(event) {
         throw new Error('Admission number is required.');
       }
 
-      const duplicate = db.students.some((student, index) =>
+      if (db.students.some(student =>
         String(student.admNo) === String(data.admNo) &&
-        (!wasEditing || index !== editIndex)
-      );
-
-      if (duplicate) {
+        String(student.admNo) !== String(
+          wasEditing ? db.students[editIndex]?.admNo : ''
+        )
+      )) {
         throw new Error('This admission number is already registered.');
       }
 
@@ -1427,32 +1610,43 @@ async function saveRecord(event) {
         throw new Error('Marks must be a whole number between 0 and 100.');
       }
 
-      const duplicate = db.results.some((result, index) =>
+      const duplicate = db.results.some(result =>
         String(result.admNo) === String(data.admNo) &&
         String(result.examId) === String(data.examId) &&
         String(result.subjectCode) === String(data.subjectCode) &&
-        (!wasEditing || index !== editIndex)
+        (!wasEditing ||
+          String(result.resultId) !== String(db.results[editIndex]?.resultId))
       );
 
       if (duplicate) {
-        throw new Error(
-          'Marks for this student, examination and subject already exist. Edit the existing result instead.'
-        );
+        throw new Error('Marks for this student, examination and subject already exist. Edit the existing result instead.');
       }
     }
 
     /* FEE PAYMENT */
     if (page === 'fees') {
-      if (Number(data.amountPaid) <= 0) {
+      const amount = Number(data.amountPaid);
+
+      if (!Number.isFinite(amount) || amount <= 0) {
         throw new Error('Enter a payment amount greater than zero.');
       }
 
-      if (!data.receiptNo) {
-        throw new Error('Receipt number is required.');
+      if (wasEditing) {
+        const existingPayment = db.fees[editIndex];
+
+        if (!existingPayment?.receiptNo) {
+          throw new Error('The existing receipt number could not be identified.');
+        }
+
+        // Receipt numbers remain unchanged when an existing payment is edited.
+        data.receiptNo = existingPayment.receiptNo;
+      } else {
+        // Generate the receipt number before inserting the payment.
+        data.receiptNo = await generateReceiptNumber();
       }
     }
 
-    /* STAFF ACCOUNTS */
+    /* USER ACCOUNT */
     if (page === 'users') {
       if (wasEditing) {
         const existing = db.users[editIndex];
@@ -1504,9 +1698,7 @@ async function saveRecord(event) {
           throw new Error(details);
         }
 
-        if (response?.error) {
-          throw new Error(response.error);
-        }
+        if (response?.error) throw new Error(response.error);
 
         toast(response?.message || 'Staff account created successfully.');
       }
@@ -1517,7 +1709,7 @@ async function saveRecord(event) {
       return;
     }
 
-    /* DATABASE CONVERSION */
+    /* CONVERT FORM DATA TO DATABASE COLUMNS */
     const table = tableMap[page];
     const payload = toRow(data);
 
@@ -1525,11 +1717,12 @@ async function saveRecord(event) {
       throw new Error('Database table mapping is missing.');
     }
 
+    /* CLASSES: GENERATE CLASS NAME */
     if (page === 'classes') {
       payload.class_name = data.className;
     }
 
-    /* FEE STRUCTURE */
+    /* FEE STRUCTURE USES A COMPOSITE KEY */
     if (page === 'fee-structure') {
       const { error } = await sb
         .from(table)
@@ -1562,7 +1755,7 @@ async function saveRecord(event) {
       if (error) throw error;
     }
 
-    /* TEACHER SUBJECT LINKS */
+    /* SAVE TEACHER SUBJECT LINKS */
     if (page === 'teachers') {
       const tscNo = data.tscNo;
 
@@ -1600,68 +1793,36 @@ async function saveRecord(event) {
       ? 'Record updated successfully.'
       : 'Record saved successfully.');
 
+    if (page === 'fees' && !wasEditing) {
+      showFeeReceipt(data.receiptNo);
+    }
+
   } catch (error) {
     console.error('Save record error:', error);
     toast(error.message || 'Unable to save record.');
   } finally {
-    if (submitButton) {
-      submitButton.disabled = false;
-      submitButton.textContent = 'Save Record';
-    }
+    if (submitButton) submitButton.disabled = false;
   }
-}
-
-/* =========================================================
-   EDIT RECORD
-   ========================================================= */
-
-function editRecord(page, key) {
-  const schema = schemas[page];
-
-  if (!schema) return;
-
-  const index = db[page].findIndex(
-    row => String(row[schema.key]) === String(key)
-  );
-
-  if (index < 0) {
-    toast('Record could not be found.');
-    return;
-  }
-
-  openModal(page, index);
-}
-
+} 
 /* =========================================================
    DELETE RECORDS
    ========================================================= */
 
-async function deleteRecord(page, key) {
+async function deleteRecord(page, index) {
   if (page === 'users') {
     toast('Staff accounts cannot be deleted from this screen.');
     return;
   }
 
-  const schema = schemas[page];
+  const record = db[page]?.[index];
   const table = tableMap[page];
 
-  if (!schema || !table) {
+  if (!record || !table) {
     toast('Unable to identify this record.');
     return;
   }
 
-  const record = db[page].find(
-    row => String(row[schema.key]) === String(key)
-  );
-
-  if (!record) {
-    toast('Record could not be found.');
-    return;
-  }
-
-  if (!confirm('Are you sure you want to delete this record?')) {
-    return;
-  }
+  if (!confirm('Are you sure you want to delete this record?')) return;
 
   try {
     if (page === 'fee-structure') {
@@ -1706,7 +1867,8 @@ async function deleteRecord(page, key) {
     console.error('Delete record error:', error);
     toast(error.message || 'Unable to delete record.');
   }
-} 
+}
+
 /* =========================================================
    REPORTS
    ========================================================= */
@@ -1777,7 +1939,7 @@ function generateReport(type) {
 }
 
 /* =========================================================
-   SETTINGS
+   SETTINGS AND EXPORT
    ========================================================= */
 
 function settingsPage() {
@@ -1824,10 +1986,6 @@ function settingsPage() {
     </div>
   `;
 }
-
-/* =========================================================
-   CSV EXPORT
-   ========================================================= */
 
 function exportCSV(page) {
   const rows = db[page] || [];
