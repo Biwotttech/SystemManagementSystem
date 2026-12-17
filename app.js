@@ -389,17 +389,27 @@ function getFeeStudent(payment) {
   ) || null;
 }
 
+
 function feeReceiptHTML(payment) {
   const student = getFeeStudent(payment);
+
   const studentName = student
-    ? [student.firstName, student.otherNames, student.surname].filter(Boolean).join(' ')
+    ? [student.firstName, student.otherNames, student.surname]
+        .filter(Boolean).join(' ')
     : 'Student record not found';
-  const admissionNo = payment.admNo ?? '—';
-  const amount = Number(payment.amountPaid || 0).toLocaleString('en-KE', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
-  const paymentDate = payment.paymentDate || '—';
+
+  const summary = getFeeSummary(payment);
+
+  const amount = formatKSh(payment.amountPaid);
+  const totalFees = summary.totalFees === null
+    ? 'Not set'
+    : formatKSh(summary.totalFees);
+
+  const feesPaid = formatKSh(summary.feesPaid);
+
+  const balance = summary.balance === null
+    ? 'Not available'
+    : formatKSh(summary.balance);
 
   return `
     <article class="fee-receipt">
@@ -420,20 +430,45 @@ function feeReceiptHTML(payment) {
 
       <section class="receipt-details">
         <div><span>Student Name</span><strong>${esc(studentName)}</strong></div>
-        <div><span>Admission Number</span><strong>${esc(admissionNo)}</strong></div>
+        <div><span>Admission Number</span><strong>${esc(payment.admNo)}</strong></div>
         <div><span>Academic Year</span><strong>${esc(payment.year)}</strong></div>
         <div><span>Term</span><strong>${esc(payment.term)}</strong></div>
-        <div><span>Date of Payment</span><strong>${esc(paymentDate)}</strong></div>
-        <div class="receipt-amount"><span>Amount Paid</span><strong>KSh ${esc(amount)}</strong></div>
+        <div><span>Date of Payment</span><strong>${esc(payment.paymentDate)}</strong></div>
+
+        <div class="receipt-amount">
+          <span>Amount Paid This Transaction</span>
+          <strong>${esc(amount)}</strong>
+        </div>
+
+        <div>
+          <span>Total Term Fees</span>
+          <strong>${esc(totalFees)}</strong>
+        </div>
+
+        <div>
+          <span>Total Fees Paid</span>
+          <strong>${esc(feesPaid)}</strong>
+        </div>
+
+        <div class="receipt-amount">
+          <span>Outstanding Fee Balance</span>
+          <strong>${esc(balance)}</strong>
+        </div>
       </section>
 
-      <p class="receipt-words">This receipt confirms that the payment stated above has been recorded by the school.</p>
+      <p class="receipt-words">
+        This receipt confirms that the payment stated above
+        has been recorded by the school.
+      </p>
 
       <footer class="receipt-footer">
         <div>____________________________<br>Authorised by</div>
         <div>____________________________<br>School stamp</div>
       </footer>
-      <p class="receipt-note">Please keep this receipt for your records.</p>
+
+      <p class="receipt-note">
+        Please keep this receipt for your records.
+      </p>
     </article>
   `;
 }
