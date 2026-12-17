@@ -1184,6 +1184,41 @@ function quick(icon, title, description, page) {
   `;
 }
 
+function getFeeSummary(payment) {
+  const student = db.students.find(
+    s => String(s.admNo) === String(payment.admNo)
+  );
+
+  const totalFees = db['fee-structure'].find(item =>
+    String(item.form) === String(student?.form) &&
+    String(item.term) === String(payment.term) &&
+    String(item.year) === String(payment.year)
+  );
+
+  const feesPaid = db.fees
+    .filter(item =>
+      String(item.admNo) === String(payment.admNo) &&
+      String(item.term) === String(payment.term) &&
+      String(item.year) === String(payment.year)
+    )
+    .reduce((sum, item) => sum + Number(item.amountPaid || 0), 0);
+
+  const total = totalFees ? Number(totalFees.amountDue || 0) : null;
+
+  return {
+    totalFees: total,
+    feesPaid,
+    balance: total === null ? null : Math.max(0, total - feesPaid)
+  };
+}
+
+function formatKSh(amount) {
+  return 'KSh ' + Number(amount || 0).toLocaleString('en-KE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
+
 /* =========================================================
    MODULE PAGES AND TABLES
    ========================================================= */
@@ -1215,6 +1250,7 @@ function modulePage(page) {
   `;
 }
 
+
 function renderTable(page, rows) {
   const schema = schemas[page];
   if (!schema) return '';
@@ -1230,39 +1266,69 @@ function renderTable(page, rows) {
       <thead>
         <tr>
           ${fields.map(key => `<th>${esc(labelFor(key))}</th>`).join('')}
+
+          ${page === 'fees' ? `
+            <th>Total Term Fees</th>
+            <th>Fees Paid</th>
+            <th>Fee Balance</th>
+          ` : ''}
+
           <th>Actions</th>
         </tr>
       </thead>
 
       <tbody>
-        ${rows.map((row, index) => `
-          <tr>
-            ${fields.map(key =>
-              `<td>${esc(cellValue(key, row[key]))}</td>`
-            ).join('')}
+        ${rows.map((row, index) => {
+          const summary = page === 'fees'
+            ? getFeeSummary(row)
+            : null;
 
-            <td class="table-actions">
-              <button type="button" class="outline small-btn edit-row"
-                data-index="${index}">
-                Edit
-              </button>
+          return `
+            <tr>
+              ${fields.map(key =>
+                `<td>${esc(cellValue(key, row[key]))}</td>`
+              ).join('')}
 
-              ${page === 'fees'
-                ? `<button type="button" class="outline small-btn view-receipt"
-                     data-receipt="${esc(row.receiptNo)}">View Receipt</button>`
-                : ''}
+              ${page === 'fees' ? `
+                <td>
+                  ${summary.totalFees === null
+                    ? '<span>Fee structure not set</span>'
+                    : esc(formatKSh(summary.totalFees))}
+                </td>
 
-              ${page !== 'users'
-                ? `<button type="button" class="outline small-btn delete-row"
-                     data-index="${index}">Delete</button>`
-                : ''}
-            </td>
-          </tr>
-        `).join('')}
+                <td>${esc(formatKSh(summary.feesPaid))}</td>
+
+                <td>
+                  ${summary.balance === null
+                    ? '—'
+                    : `<strong>${esc(formatKSh(summary.balance))}</strong>`}
+                </td>
+              ` : ''}
+
+              <td class="table-actions">
+                <button type="button" class="outline small-btn edit-row"
+                  data-index="${index}">
+                  Edit
+                </button>
+
+                ${page === 'fees'
+                  ? `<button type="button" class="outline small-btn view-receipt"
+                       data-receipt="${esc(row.receiptNo)}">View Receipt</button>`
+                  : ''}
+
+                ${page !== 'users'
+                  ? `<button type="button" class="outline small-btn delete-row"
+                       data-index="${index}">Delete</button>`
+                  : ''}
+              </td>
+            </tr>
+          `;
+        }).join('')}
       </tbody>
     </table>
   `;
 }
+
 
 function simpleTable(page, fields, limit = 100) {
   const rows = (db[page] || []).slice(0, limit);
