@@ -1025,7 +1025,24 @@ async function loadSchoolData() {
         subjects.find(s => s[0] === x.subject_code)?.[1]
         || x.subject_code
       );
-  }
+  } 
+   const { data: settingsRows, error: settingsError } = await sb
+  .from('app_settings')
+  .select('setting_key, setting_value')
+  .in('setting_key', ['school_profile', 'academic_settings']);
+
+if (settingsError) {
+  console.warn('School settings could not be loaded:', settingsError.message);
+} else {
+  schoolSettings = {
+    school_profile: {},
+    academic_settings: {}
+  };
+
+  (settingsRows || []).forEach(row => {
+    schoolSettings[row.setting_key] = row.setting_value || {};
+  });
+}
 }
 
 async function refreshPage() {
@@ -1439,7 +1456,8 @@ function bindPage() {
   $('#exportSelected')?.addEventListener('click', () => {
     const page = $('#exportTable')?.value;
     if (page) exportCSV(page);
-  });
+        });
+   $('#schoolSettingsForm')?.addEventListener('submit', saveSchoolSettings);
 }
 
 /* =========================================================
@@ -2213,4 +2231,121 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init, { once: true });
 } else {
   init();
+}
+function settingsPage() {
+  const profile = schoolSettings.school_profile || {};
+  const academic = schoolSettings.academic_settings || {};
+  const admin = isAdmin();
+
+  return `
+    <section class="card">
+      <h2>School Settings</h2>
+      <p>Manage the school's profile and academic information.</p>
+
+      <form id="schoolSettingsForm">
+        <label>School Name</label>
+        <input name="schoolName" value="${esc(profile.schoolName || 'Iten Boys High School')}" ${admin ? '' : 'readonly'} required>
+
+        <label>Phone Number</label>
+        <input name="phone" value="${esc(profile.phone || '')}" ${admin ? '' : 'readonly'}>
+
+        <label>Email Address</label>
+        <input name="email" type="email" value="${esc(profile.email || '')}" ${admin ? '' : 'readonly'}>
+
+        <label>Postal Address</label>
+        <input name="address" value="${esc(profile.address || '')}" ${admin ? '' : 'readonly'}>
+
+        <label>Academic Year</label>
+        <input name="academicYear" type="number" min="2000" max="2100"
+          value="${esc(academic.academicYear || new Date().getFullYear())}"
+          ${admin ? '' : 'readonly'} required>
+
+        <label>Current Term</label>
+        <select name="term" ${admin ? '' : 'disabled'}>
+          <option value="1" ${String(academic.term || '1') === '1' ? 'selected' : ''}>Term 1</option>
+          <option value="2" ${String(academic.term || '1') === '2' ? 'selected' : ''}>Term 2</option>
+          <option value="3" ${String(academic.term || '1') === '3' ? 'selected' : ''}>Term 3</option>
+        </select>
+
+        ${admin ? '<button type="submit">Save Settings</button>' : '<p>View-only access.</p>'}
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Account Information</h2>
+      <p>Signed in as: ${esc(currentUser?.email || currentUser?.username || '')}</p>
+      <p>Role: ${esc(currentUser?.role || '')}</p>
+    </section>
+  `;
+} 
+async function saveSchoolSettings(event) {
+  event.preventDefault();
+
+  if (!isAdmin()) {
+    toast('Only an Administrator can change school settings.');
+    return;
+  }
+
+  const form = event.currentTarget;
+  const formData = new FormData(form);
+
+  const schoolProfile = {
+    schoolName: String(formData.get('schoolName') || '').trim(),
+    phone: String(formData.get('phone') || '').trim(),
+    email: String(formData.get('email') || '').trim(),
+    address: String(formData.get('address') || '').trim()
+  };
+
+  const academicSettings = {
+    academicYear: Number(formData.get('academicYear')),
+    term: String(formData.get('term') || '1')
+  };
+
+  if (!schoolProfile.schoolName) {
+    toast('Please enter the school name.');
+    return;
+  }
+
+  if (!Number.isInteger(academicSettings.academicYear) ||
+      academicSettings.academicYear < 2000 ||
+      academicSettings.academicYear > 2100) {
+    toast('Please enter a valid academic year.');
+    return;
+  }
+
+  const button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+
+  try {
+    const records = [
+      {
+        setting_key: 'school_profile',
+        setting_value: schoolProfile,
+        updated_by: currentUser.id
+      },
+      {
+        setting_key: 'academic_settings',
+        setting_value: academicSettings,
+        updated_by: currentUser.id
+      }
+    ];
+
+    const { error } = await sb
+      .from('app_settings')
+      .upsert(records, { onConflict: 'setting_key' });
+
+    if (error) throw error;
+
+    schoolSettings.school_profile = schoolProfile;
+    schoolSettings.academic_settings = academicSettings;
+
+    toast('School settings saved successfully.');
+    showPage('settings');
+
+  } catch (error) {
+    console.error('Settings save error:', error);
+    toast(error.message || 'Unable to save school settings.');
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
