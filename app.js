@@ -85,8 +85,6 @@ const titles = {
 
 /* =========================================================
    FORM DEFINITIONS
-   Field format:
-   [databaseProperty, label, inputType, required, options]
    ========================================================= */
 
 const schemas = {
@@ -106,7 +104,7 @@ const schemas = {
     title: 'Students',
     key: 'admNo',
     fields: [
-      ['admNo', 'Admission number', 'number', true],
+      ['admNo', 'Admission number', 'text', false],
       ['firstName', 'First name', 'text', true],
       ['surname', 'Surname', 'text', true],
       ['otherNames', 'Other names', 'text', false],
@@ -271,7 +269,7 @@ function toRow(obj) {
   const out = {};
 
   for (const [key, value] of Object.entries(obj)) {
-    if (value === undefined || key === 'subjects') continue;
+    if (value === undefined || key === 'subjects' || key === 'parentName') continue;
     out[snake(key)] = value;
   }
 
@@ -352,14 +350,11 @@ function today() {
   return new Date(d.getTime() - offset).toISOString().slice(0, 10);
 }
 
-
 /* =========================================================
    AUTOMATIC FEE RECEIPTS
    ========================================================= */
 
-async function generateReceiptNumber() { 
-  // Format: IB + YYMMDD + 4 digits (12 characters).
-  // The number is checked against Supabase before it is used.
+async function generateReceiptNumber() {
   const datePart = today().replace(/-/g, '').slice(2);
 
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -387,8 +382,7 @@ function getFeeStudent(payment) {
   return db.students.find(
     student => String(student.admNo) === String(payment.admNo)
   ) || null;
-}
-
+} 
 
 function feeReceiptHTML(payment) {
   const student = getFeeStudent(payment);
@@ -752,9 +746,10 @@ async function setInvitedUserPassword(event) {
 
 function init() {
   if (!document.getElementById('feeReceiptStyles')) {
-   const receiptStyles = document.createElement('style');
-receiptStyles.id = 'feeReceiptStyles';
+    const receiptStyles = document.createElement('style');
+    receiptStyles.id = 'feeReceiptStyles';
     receiptStyles.textContent = `
+     
       .fee-receipt-overlay {
         display: none;
         position: fixed;
@@ -1148,6 +1143,7 @@ function dashboard() {
   );
 
   return `
+
     <div class="welcome">
       <div>
         <p class="eyebrow">SCHOOL ADMINISTRATION PORTAL</p>
@@ -1285,7 +1281,6 @@ function modulePage(page) {
   `;
 }
 
-
 function renderTable(page, rows) {
   const schema = schemas[page];
   if (!schema) return '';
@@ -1364,7 +1359,6 @@ function renderTable(page, rows) {
   `;
 }
 
-
 function simpleTable(page, fields, limit = 100) {
   const rows = (db[page] || []).slice(0, limit);
 
@@ -1423,6 +1417,21 @@ function bindPage() {
     });
   });
 
+  $('#generateFeeStatement')?.addEventListener('click', () => {
+    const admNo = $('#statementStudent')?.value;
+    const term = $('#statementTerm')?.value;
+    const year = $('#statementYear')?.value;
+
+    if (!admNo || !term || !year) {
+      toast('Select a student, term and academic year.');
+      return;
+    }
+
+    generateStudentFeeStatement(admNo, term, year);
+  });
+
+  $('#printStudentFeeStatement')?.addEventListener('click', printStudentFeeStatement);
+
   $('#exportSelected')?.addEventListener('click', () => {
     const page = $('#exportTable')?.value;
     if (page) exportCSV(page);
@@ -1467,7 +1476,8 @@ function getChoices(type) {
       value: item.className,
       label: item.className
     }));
-  } 
+  }
+
   if (type === 'parent') {
     return db.parents.map(parent => ({
       value: parent.parentId,
@@ -1505,6 +1515,20 @@ function fieldHTML(field, row = {}) {
           value="${esc(value)}" readonly
           placeholder="Generated automatically after saving">
         <small>A unique receipt number will be assigned automatically.</small>
+      </div>
+    `;
+  }
+
+  if (currentPage === 'students' && key === 'admNo') {
+    return `
+      <div class="form-group">
+        <label for="${id}">Admission number</label>
+        <input id="${id}" name="${key}" type="text"
+          value="${esc(value)}" readonly
+          placeholder="Generated automatically when saved">
+        <small>${editing === null
+          ? 'The system will assign the next unique admission number when you save this student.'
+          : 'Existing admission numbers cannot be changed.'}</small>
       </div>
     `;
   }
@@ -1667,7 +1691,6 @@ async function saveRecord(event) {
   if (submitButton) submitButton.disabled = true;
 
   try {
-    /* CLASS RECORD */
     if (page === 'classes') {
       data.className =
         `Form ${data.form}${data.stream ? ' ' + data.stream : ''}`;
@@ -1677,10 +1700,26 @@ async function saveRecord(event) {
       }
     }
 
-    /* STUDENT RECORD */
     if (page === 'students') {
-      if (!data.admNo) {
-        throw new Error('Admission number is required.');
+      if (wasEditing) {
+        const existingStudent = db.students[editIndex];
+
+        if (!existingStudent?.admNo) {
+          throw new Error('The existing admission number could not be identified.');
+        }
+
+        data.admNo = existingStudent.admNo;
+      } else {
+        const { data: generatedAdmissionNo, error: admissionError } =
+          await sb.rpc('generate_admission_number');
+
+        if (admissionError) throw admissionError;
+
+        if (!generatedAdmissionNo) {
+          throw new Error('Supabase did not return an admission number.');
+        }
+
+        data.admNo = generatedAdmissionNo;
       }
 
       if (db.students.some(student =>
@@ -1689,7 +1728,7 @@ async function saveRecord(event) {
           wasEditing ? db.students[editIndex]?.admNo : ''
         )
       )) {
-        throw new Error('This admission number is already registered.');
+        throw new Error('This admission number is already registered. Please contact the Administrator.');
       }
 
       if (data.parentId) {
@@ -1703,7 +1742,6 @@ async function saveRecord(event) {
       }
     }
 
-    /* EXAMINATION MARKS */
     if (page === 'results') {
       const marks = Number(data.marks);
 
@@ -1724,7 +1762,6 @@ async function saveRecord(event) {
       }
     }
 
-    /* FEE PAYMENT */
     if (page === 'fees') {
       const amount = Number(data.amountPaid);
 
@@ -1739,15 +1776,12 @@ async function saveRecord(event) {
           throw new Error('The existing receipt number could not be identified.');
         }
 
-        // Receipt numbers remain unchanged when an existing payment is edited.
         data.receiptNo = existingPayment.receiptNo;
       } else {
-        // Generate the receipt number before inserting the payment.
         data.receiptNo = await generateReceiptNumber();
       }
     }
 
-    /* USER ACCOUNT */
     if (page === 'users') {
       if (wasEditing) {
         const existing = db.users[editIndex];
@@ -1810,7 +1844,6 @@ async function saveRecord(event) {
       return;
     }
 
-    /* CONVERT FORM DATA TO DATABASE COLUMNS */
     const table = tableMap[page];
     const payload = toRow(data);
 
@@ -1818,12 +1851,10 @@ async function saveRecord(event) {
       throw new Error('Database table mapping is missing.');
     }
 
-    /* CLASSES: GENERATE CLASS NAME */
     if (page === 'classes') {
       payload.class_name = data.className;
     }
 
-    /* FEE STRUCTURE USES A COMPOSITE KEY */
     if (page === 'fee-structure') {
       const { error } = await sb
         .from(table)
@@ -1856,7 +1887,6 @@ async function saveRecord(event) {
       if (error) throw error;
     }
 
-    /* SAVE TEACHER SUBJECT LINKS */
     if (page === 'teachers') {
       const tscNo = data.tscNo;
 
@@ -1904,7 +1934,8 @@ async function saveRecord(event) {
   } finally {
     if (submitButton) submitButton.disabled = false;
   }
-} 
+}
+
 /* =========================================================
    DELETE RECORDS
    ========================================================= */
@@ -1991,172 +2022,191 @@ function reportsPage() {
       ${reportCard('attendance', 'Attendance Report', 'View attendance records.')}
     </div>
 
-    <div id="reportOutput"></div>
-  `;
-}
-
-function reportCard(type, heading, description) {
-  return `
-    <div class="card">
-      <h3>${esc(heading)}</h3>
-      <p>${esc(description)}</p>
-      <button class="primary" type="button" data-report="${type}">
-        Generate
+    <div class="card" style="margin-top:20px">
+      <h3>Student Fee Statement</h3>
+      <p>Select a student, term and academic year to view their complete payment history.</p>
+      <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px">
+        <div class="form-group">
+          <label for="statementStudent">Student</label>
+          <select id="statementStudent">
+            <option value="">Select student</option>
+            ${db.students.map(student => `
+              <option value="${esc(student.admNo)}">
+                ${esc(student.admNo)} - ${esc(student.firstName)} ${esc(student.surname)}
+              </option>
+            `).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="statementTerm">Term</label>
+          <select id="statementTerm">
+            <option value="">Select term</option>
+            <option value="1">Term 1</option>
+            <option value="2">Term 2</option>
+            <option value="3">Term 3</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="statementYear">Academic year</label>
+          <input id="statementYear" type="number" value="${new Date().getFullYear()}">
+        </div>
+      </div>
+      <button type="button" class="primary" id="generateFeeStatement">
+        Generate Fee Statement
       </button>
+      <button type="button" class="outline" id="printStudentFeeStatement">
+        Print / Save PDF
+      </button>
+      <div id="feeStatementResult" style="margin-top:20px"></div>
     </div>
   `;
-}
-
-function generateReport(type) {
-  const output = $('#reportOutput');
-  if (!output) return;
-
-  const rows = db[type] || [];
-
-  if (!rows.length) {
-    output.innerHTML = `
-      <div class="card">
-        <p>No ${esc(type)} records are available.</p>
-      </div>
-    `;
-    return;
-  }
-
-  const fields = Object.keys(rows[0]);
-
-  output.innerHTML = `
-    <div class="card">
-      <div class="page-heading">
-        <h3>${esc(labelFor(type))} Report</h3>
-        <button class="outline small-btn" id="exportReport">
-          Export CSV
-        </button>
-      </div>
-      ${simpleTable(type, fields)}
-    </div>
-  `;
-
-  $('#exportReport')?.addEventListener('click', () => exportCSV(type));
 }
 
 /* =========================================================
-   SETTINGS AND EXPORT
+   STUDENT FEE STATEMENT
    ========================================================= */
 
-function settingsPage() {
-  return `
-    <div class="page-heading">
-      <div>
-        <h2>Settings</h2>
-        <p>School system information and preferences.</p>
-      </div>
-    </div>
+function generateStudentFeeStatement(admNo, term, year) {
+  const student = db.students.find(
+    item => String(item.admNo) === String(admNo)
+  );
 
-    <div class="card">
-      <h3>School Information</h3>
-      <p><strong>School:</strong> Iten Boys High School</p>
-      <p><strong>System:</strong> Student Management System</p>
-      <p><strong>Signed in as:</strong>
-        ${esc(currentUser?.username || '')}
-      </p>
-      <p><strong>Role:</strong>
-        ${esc(currentUser?.role || '')}
-      </p>
-    </div>
-
-    <div class="card">
-      <h3>Data Export</h3>
-      <p>Export selected system records as CSV files.</p>
-
-      <div class="form-group">
-        <label for="exportTable">Select records</label>
-        <select id="exportTable">
-          <option value="students">Students</option>
-          <option value="classes">Classes</option>
-          <option value="parents">Parents</option>
-          <option value="teachers">Teachers</option>
-          <option value="results">Results</option>
-          <option value="fees">Fees</option>
-          <option value="attendance">Attendance</option>
-        </select>
-      </div>
-
-      <button class="primary" type="button" id="exportSelected">
-        Export Selected Records
-      </button>
-    </div>
-  `;
-}
-
-function exportCSV(page) {
-  const rows = db[page] || [];
-
-  if (!rows.length) {
-    toast('There are no records to export.');
+  if (!student) {
+    toast('Student record not found.');
     return;
   }
 
-  const fields = Object.keys(rows[0]);
-
-  const escapeCSV = value => {
-    const text = value === null || value === undefined
-      ? ''
-      : String(value);
-
-    return `"${text.replace(/"/g, '""')}"`;
-  };
-
-  const csv = [
-    fields.map(escapeCSV).join(','),
-    ...rows.map(row =>
-      fields.map(field => escapeCSV(row[field])).join(',')
+  const payments = db.fees
+    .filter(item =>
+      String(item.admNo) === String(admNo) &&
+      String(item.term) === String(term) &&
+      String(item.year) === String(year)
     )
-  ].join('\n');
+    .sort((a, b) =>
+      String(a.paymentDate).localeCompare(String(b.paymentDate))
+    );
 
-  download(csv, `${page}-export.csv`, 'text/csv;charset=utf-8;');
+  const feeStructure = db['fee-structure'].find(item =>
+    String(item.form) === String(student.form) &&
+    String(item.term) === String(term) &&
+    String(item.year) === String(year)
+  );
+
+  const totalFees = Number(feeStructure?.amountDue || 0);
+  const totalPaid = payments.reduce(
+    (sum, payment) => sum + Number(payment.amountPaid || 0), 0
+  );
+  const balance = Math.max(0, totalFees - totalPaid);
+
+  const studentName = [
+    student.firstName,
+    student.otherNames,
+    student.surname
+  ].filter(Boolean).join(' ');
+
+  const result = $('#feeStatementResult');
+
+  if (!result) return;
+
+  result.innerHTML = `
+    <div id="studentFeeStatement" class="fee-statement">
+      <header class="statement-header">
+        <h2>ITEN BOYS HIGH SCHOOL</h2>
+        <h3>STUDENT FEE STATEMENT</h3>
+      </header>
+
+      <div class="statement-student">
+        <p><strong>Student:</strong> ${esc(studentName)}</p>
+        <p><strong>Admission Number:</strong> ${esc(student.admNo)}</p>
+        <p><strong>Form:</strong> ${esc(student.form)}</p>
+        <p><strong>Academic Year:</strong> ${esc(year)}</p>
+        <p><strong>Term:</strong> ${esc(term)}</p>
+      </div>
+
+      <div class="statement-summary">
+        <div><span>Total Term Fees</span><strong>${formatKSh(totalFees)}</strong></div>
+        <div><span>Total Fees Paid</span><strong>${formatKSh(totalPaid)}</strong></div>
+        <div><span>Outstanding Balance</span><strong>${formatKSh(balance)}</strong></div>
+      </div>
+
+      <h3>Payment History</h3>
+
+      <div class="table-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Receipt Number</th>
+              <th>Payment Date</th>
+              <th>Amount Paid</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${payments.length
+              ? payments.map(payment => `
+                  <tr>
+                    <td>${esc(payment.receiptNo)}</td>
+                    <td>${esc(payment.paymentDate)}</td>
+                    <td>${formatKSh(payment.amountPaid)}</td>
+                  </tr>
+                `).join('')
+              : '<tr><td colspan="3">No payments recorded for this term.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
 }
 
-function download(content, name, type = 'text/plain') {
-  const blob = new Blob([content], { type });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
+function printStudentFeeStatement() {
+  const statement = $('#studentFeeStatement');
 
-  link.href = url;
-  link.download = name;
+  if (!statement) {
+    toast('Generate a student fee statement first.');
+    return;
+  }
 
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+  const printWindow = window.open('', '_blank');
 
-  URL.revokeObjectURL(url);
+  if (!printWindow) {
+    toast('The print window was blocked. Allow pop-ups for this site.');
+    return;
+  }
+
+  printWindow.document.open();
+  printWindow.document.write(`
+    <!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <title>Student Fee Statement</title>
+      <style>
+        body { font-family: Arial, sans-serif; padding: 25px; color: #172536; }
+        .statement-header { text-align: center; border-bottom: 2px solid #10243c; padding-bottom: 12px; }
+        .statement-student { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 20px; margin: 20px 0; }
+        .statement-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 20px 0; }
+        .statement-summary div { padding: 12px; background: #f4f6f9; border: 1px solid #ddd; }
+        .statement-summary span { display: block; font-size: 12px; }
+        .statement-summary strong { display: block; margin-top: 8px; font-size: 17px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+        th, td { border: 1px solid #ccc; padding: 10px; text-align: left; }
+        th { background: #f4f6f9; }
+        @page { size: A4; margin: 15mm; }
+      </style>
+    </head>
+    <body>${statement.outerHTML}</body>
+    </html>
+  `);
+  printWindow.document.close();
+  printWindow.focus();
+  window.setTimeout(() => printWindow.print(), 300);
 }
 
 /* =========================================================
-   GRADING HELPER
+   PART 5: START THE APPLICATION
    ========================================================= */
 
-function grade(mark) {
-  const value = Number(mark);
-
-  if (!Number.isFinite(value)) return '';
-
-  if (value >= 80) return 'A';
-  if (value >= 75) return 'A-';
-  if (value >= 70) return 'B+';
-  if (value >= 65) return 'B';
-  if (value >= 60) return 'B-';
-  if (value >= 55) return 'C+';
-  if (value >= 50) return 'C';
-  if (value >= 45) return 'C-';
-  if (value >= 40) return 'D+';
-  if (value >= 35) return 'D';
-  if (value >= 30) return 'D-';
-
-  return 'E';
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init, { once: true });
+} else {
+  init();
 }
-
-/* =========================================================
-   START APPLICATION
-   ========================================================= */
-
-init();
