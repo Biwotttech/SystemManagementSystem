@@ -2221,6 +2221,86 @@ function printStudentFeeStatement() {
   printWindow.document.close();
   printWindow.focus();
   window.setTimeout(() => printWindow.print(), 300);
+} 
+
+/* =========================================================
+   CSV DATA EXPORT
+   ========================================================= */
+
+function exportCSV(page) {
+  if (!isAdmin()) {
+    toast('Only an Administrator can export school records.');
+    return;
+  }
+
+  const allowedPages = [
+    'classes',
+    'students',
+    'parents',
+    'teachers',
+    'exams',
+    'results',
+    'attendance',
+    'fees',
+    'fee-structure'
+  ];
+
+  if (!allowedPages.includes(page) || !schemas[page]) {
+    toast('Please select a valid school data category.');
+    return;
+  }
+
+  const rows = db[page] || [];
+
+  if (!rows.length) {
+    toast('There are no records available to export.');
+    return;
+  }
+
+  const fields = schemas[page].fields.map(field => field[0]);
+
+  function csvValue(value) {
+    if (value === null || value === undefined) return '';
+
+    let text = Array.isArray(value) || typeof value === 'object'
+      ? JSON.stringify(value)
+      : String(value);
+
+    // Reduce the risk of spreadsheet formula injection.
+    if (/^[\t\r ]*[=+\-@]/.test(text)) {
+      text = "'" + text;
+    }
+
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+
+  const header = fields
+    .map(field => csvValue(labelFor(field)))
+    .join(',');
+
+  const body = rows.map(row =>
+    fields.map(field => csvValue(row[field])).join(',')
+  );
+
+  const csv = '\uFEFF' + [header, ...body].join('\r\n');
+
+  const blob = new Blob([csv], {
+    type: 'text/csv;charset=utf-8;'
+  });
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+
+  link.href = url;
+  link.download = `iten-boys-${page}-export-${today()}.csv`;
+
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+
+  URL.revokeObjectURL(url);
+
+  toast('CSV export downloaded successfully.');
 }
 
 /* =========================================================
@@ -2232,6 +2312,7 @@ if (document.readyState === 'loading') {
 } else {
   init();
 }
+
 function settingsPage() {
   const profile = schoolSettings.school_profile || {};
   const academic = schoolSettings.academic_settings || {};
@@ -2272,12 +2353,38 @@ function settingsPage() {
     </section>
 
     <section class="card">
+      <h2>Data Export</h2>
+      <p>Download selected school records as a CSV file.</p>
+
+      ${admin ? `
+        <label>Select Data Category</label>
+        <select id="exportTable">
+          <option value="">-- Select category --</option>
+          <option value="students">Students</option>
+          <option value="classes">Classes</option>
+          <option value="parents">Parents / Guardians</option>
+          <option value="teachers">Teachers</option>
+          <option value="exams">Examinations</option>
+          <option value="results">Examination Results</option>
+          <option value="attendance">Attendance</option>
+          <option value="fees">Fee Records</option>
+          <option value="fee-structure">Fee Structure</option>
+        </select>
+
+        <button type="button" id="exportSelected">Export CSV</button>
+      ` : '<p>Administrator access required.</p>'}
+
+      <p><strong>Important:</strong> This exports selected records currently loaded in the application. It is not a complete database backup. Keep exported student and school records secure.</p>
+    </section>
+
+    <section class="card">
       <h2>Account Information</h2>
       <p>Signed in as: ${esc(currentUser?.email || currentUser?.username || '')}</p>
       <p>Role: ${esc(currentUser?.role || '')}</p>
     </section>
   `;
-} 
+}
+
 async function saveSchoolSettings(event) {
   event.preventDefault();
 
