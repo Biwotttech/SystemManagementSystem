@@ -20,7 +20,11 @@ let db = {};
 let currentUser = null;
 let currentPage = 'dashboard';
 let editing = null;
-let toastTimer;
+let toastTimer; 
+let schoolSettings = {
+  school_profile: {},
+  academic_settings: {}
+};
 
 const emptyDB = () => ({
   students: [],
